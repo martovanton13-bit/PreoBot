@@ -58,7 +58,7 @@ def search_web_music_info(query: str) -> str:
                 results_text.append(f"- {r.get('title')}: {r.get('body')}")
     except Exception as e:
         print(f"[ОШИБКА ПОИСКА] {e}")
-    return "\n".join(results_text) if results_text else "Ничего не найдено в поиске."
+    return "\n".join(results_text) if results_text else "Нічого не знайдено в пошуку."
 
 async def analyze_chat_with_ai(chat_id: int, last_message_id: int):
     messages = chat_history.get(chat_id, [])
@@ -69,24 +69,24 @@ async def analyze_chat_with_ai(chat_id: int, last_message_id: int):
     chat_text = "\n".join(messages)
 
     prompt = f"""
-    Текущая дата и время: {now_str}.
-    Проанализируй переписку из чата музыкальной группы (на украинском или русском языке):
+    Поточна дата і час: {now_str}.
+    Проаналізуй листування з чату музичного гурту (українською або російською мовою):
     ---
     {chat_text}
     ---
-    Задача: Понять, договорились ли участники о конкретном будущем событии (например, репетиции) с указанием времени, И просят ли они поставить реакции (или отметиться), чтобы понять, кто придет.
-    Также вытащи список песен/треков, которые обсуждали для этой репетиции (если их упоминали).
-    Игнорируй шутки, воду и лишний текст ("газеты").
+    Завдання: Зрозуміти, чи домовилися учасники про конкретну майбутню подію (наприклад, репетицію) із зазначенням часу, І чи просять вони поставити реакції (або відмітитися), щоб зрозуміти, хто прийде.
+    Також витягни список пісень/треків, які обговорювали для цієї репетиції (якщо їх згадували).
+    Ігноруй жарти, воду та зайвий текст. Опис події формулюй українською мовою.
     
-    Верни ответ СТРОГО в формате JSON:
+    Поверни відповідь СУВОРО у форматі JSON:
     {{
-        "found": true или false,
-        "description": "краткая суть события (где, во сколько, что делаем)",
-        "songs": "список песен через запятую или перенос строки (если песен не называли, напиши 'не вказано')",
+        "found": true або false,
+        "description": "коротка суть події українською мовою (де, о котрій, що робимо)",
+        "songs": "список пісень через кому або перенос рядка (якщо пісень не називали, напиши 'не вказано')",
         "event_time": "YYYY-MM-DD HH:MM",
-        "target_message_id": число (ID сообщения из переписки, на которое нужно ставить реакции)
+        "target_message_id": число (ID повідомлення з листування, на яке потрібно ставити реакції)
     }}
-    Если точного времени нет или это просто болтовня без сбора реакций, верни {{"found": false}}.
+    Якщо точного часу немає або це просто балаканина без збору реакцій, поверни {{"found": false}}.
     """
 
     try:
@@ -122,10 +122,10 @@ async def analyze_chat_with_ai(chat_id: int, last_message_id: int):
                     args=[event_id]
                 )
                 chat_history[chat_id] = []
-                print(f"[УСПЕХ] Напоминание на {remind_dt}: {description} | Песни: {songs}")
+                print(f"[УСПІХ] Нагадування на {remind_dt}: {description} | Пісні: {songs}")
 
     except Exception as e:
-        print(f"[ОШИБКА ИИ] {e}")
+        print(f"[ПОМИЛКА ШІ] {e}")
 
 async def send_polite_reminder(event_id: int):
     cursor.execute("SELECT chat_id, description, songs, event_time FROM events WHERE id = ?", (event_id,))
@@ -137,14 +137,14 @@ async def send_polite_reminder(event_id: int):
 
     cursor.execute("SELECT user_mention FROM reactions WHERE event_id = ?", (event_id,))
     users = [r[0] for r in cursor.fetchall()]
-    mentions_str = ", ".join(users) if users else "ребята (никто пока не поставил реакцию)"
+    mentions_str = ", ".join(users) if users else "друзі (ніхто поки не поставив реакцію)"
 
     prompt = f"""
-    Ты — очень вежливый, дружелюбный и заботливый помощник музыкальной группы в Telegram.
-    Напиши напоминание в чат (на том же языке, на котором описано событие) о том, что через 5 часов состоится событие: "{description}" (начало в {event_time}).
-    Обязательно добавь красивый и четкий список песен/треков на эту репетицию: "{songs}" (если указано 'не вказано', просто мягко напомни не забыть ноты/тексты).
-    Обязательно вежливо обратись и отметь тех, кто подтвердил участие реакцией: {mentions_str}.
-    Пиши живым, теплым языком, каждый раз придумывай новую формулировку без сухих шаблонов.
+    Ти — дуже ввічливий, дружній і турботливий помічник музичного гурту в Telegram.
+    Напиши нагадування в чат ВИКЛЮЧНО українською мовою про те, що через 5 годин відбудеться подія: "{description}" (початок о {event_time}).
+    Обов'язково додай гарний і чіткий список пісень/треків на цю репетицію: "{songs}" (якщо вказано 'не вказано', просто м'яко нагадай не забути ноти/тексти).
+    Обов'язково ввічливо звернись і відміть тих, хто підтвердив участь реакцією: {mentions_str}.
+    Пиши живим, теплим українським текстом, щоразу вигадуй нове формулювання без сухих шаблонів. Ніколи не використовуй російську мову!
     """
 
     try:
@@ -155,7 +155,7 @@ async def send_polite_reminder(event_id: int):
         )
         await bot.send_message(chat_id=chat_id, text=response.choices[0].message.content, parse_mode="Markdown")
     except Exception as e:
-        print(f"[ОШИБКА ОТПРАВКИ] {e}")
+        print(f"[ПОМИЛКА ВІДПРАВКИ] {e}")
 
 async def answer_direct_question(message: types.Message, chat_id: int):
     recent_context = "\n".join(chat_history.get(chat_id, [])[-15:])
@@ -165,10 +165,10 @@ async def answer_direct_question(message: types.Message, chat_id: int):
         await bot.send_chat_action(chat_id=chat_id, action="typing")
 
         query_prompt = f"""
-        Пользователь задал вопрос: "{clean_question}".
-        Если вопрос касается музыки (темп BPM, тональность, аккорды, текст песни, исполнитель), составь 1 короткий поисковый запрос для DuckDuckGo, чтобы найти точные данные (например: "Океан Ельзи Обійми BPM темп" или "название песни аккорды").
-        Если это обычный вопрос, не требующий поиска (например, "привет" или вопрос про переписку), верни слово NONE.
-        Верни ТОЛЬКО поисковый запрос или NONE.
+        Користувач поставив запитання: "{clean_question}".
+        Якщо питання стосується музики (темп BPM, тональність, акорди, текст пісні, виконавець), склади 1 короткий пошуковий запит для DuckDuckGo, щоб знайти точні дані (наприклад: "Океан Ельзи Обійми BPM темп" або "назва пісні акорди").
+        Якщо це звичайне питання, яке не потребує пошуку (наприклад, "привіт" або питання про листування), поверни слово NONE.
+        Поверни ТІЛЬКИ пошуковий запит або NONE.
         """
         q_resp = await ai_client.chat.completions.create(
             model="openai/gpt-oss-120b",
@@ -183,18 +183,18 @@ async def answer_direct_question(message: types.Message, chat_id: int):
             web_data = await loop.run_in_executor(None, search_web_music_info, search_query)
 
         prompt = f"""
-        Ты — вежливый, умный и дружелюбный ИИ-помощник музыкальной группы в Telegram.
-        Последние сообщения из чата (для контекста):
+        Ти — ввічливий, розумний і дружній ШІ-помічник музичного гурту в Telegram.
+        Останні повідомлення з чату (для контексту):
         ---
         {recent_context}
         ---
-        Свежие данные из поиска в интернете по запросу "{search_query}":
+        Свіжі дані з пошуку в інтернеті за запитом "{search_query}":
         ---
         {web_data}
         ---
-        Участник {message.from_user.first_name} спросил: "{clean_question}".
-        Используй найденные в интернете данные (укажи точный BPM, тональность или аккорды, если они нашлись; если в поиске нет точной цифры — честно скажи об этом).
-        Ответь вежливо, четко и на том же языке, на котором задан вопрос (украинском или русском).
+        Учасник {message.from_user.first_name} запитав: "{clean_question}".
+        Використай знайдені в інтернеті дані (вкажи точний BPM, тональність або акорди, якщо вони знайшлися; якщо в пошуку немає точної цифри — чесно скажи про це).
+        Відповідай ввічливо, чітко і ВИКЛЮЧНО українською мовою! Ніколи не використовуй російську мову, навіть якщо питання поставлене російською.
         """
         response = await ai_client.chat.completions.create(
             model="openai/gpt-oss-120b",
@@ -203,7 +203,7 @@ async def answer_direct_question(message: types.Message, chat_id: int):
         )
         await message.reply(response.choices[0].message.content)
     except Exception as e:
-        print(f"[ОШИБКА ОТВЕТА НА ВОПРОС] {e}")
+        print(f"[ПОМИЛКА ВІДПОВІДІ] {e}")
 
 @dp.message(F.chat.type.in_({"group", "supergroup"}), F.text)
 async def handle_group_message(message: types.Message):
@@ -211,7 +211,7 @@ async def handle_group_message(message: types.Message):
     if chat_id not in chat_history:
         chat_history[chat_id] = []
 
-    sender = message.from_user.first_name or "Участник"
+    sender = message.from_user.first_name or "Учасник"
     formatted_msg = f"[ID:{message.message_id}] {sender}: {message.text}"
     chat_history[chat_id].append(formatted_msg)
 
@@ -246,49 +246,5 @@ async def handle_reaction(event: MessageReactionUpdated):
 
     if event.new_reaction:
         cursor.execute(
-            "INSERT OR IGNORE INTO reactions (event_id, user_id, user_mention) VALUES (?, ?, ?)",
-            (event_id, user.id, mention)
-        )
-                conn.commit()
-    else:
-        cursor.execute("DELETE FROM reactions WHERE event_id = ? AND user_id = ?", (event_id, user.id))
-        conn.commit()
-
-async def health_check(request):
-    return web.Response(text="Bot is alive!")
-
-async def start_web_server():
-    app = web.Application()
-    app.router.add_get("/", health_check)
-    runner = web.AppRunner(app)
-    await runner.setup()
-    port = int(os.environ.get("PORT", 8080))
-    site = web.TCPSite(runner, "0.0.0.0", port)
-    await site.start()
-
-async def main():
-    try:
-        cursor.execute("SELECT songs FROM events LIMIT 1")
-    except sqlite3.OperationalError:
-        cursor.execute("DROP TABLE events")
-        cursor.execute("""
-            CREATE TABLE events (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                chat_id INTEGER,
-                message_id INTEGER,
-                description TEXT,
-                songs TEXT,
-                event_time TEXT
-            )
-        """)
-        conn.commit()
-
-    scheduler.start()
-    await start_web_server()
-    print("Бот запущен в облачном режиме 24/7 с живым поиском...")
-    await dp.start_polling(bot, allowed_updates=["message", "message_reaction"])
-
-if __name__ == "__main__":
-    asyncio.run(main())
 
 

@@ -72,10 +72,9 @@ def search_web(q: str) -> str:
     except Exception:
         return ""
 
-async def ask_ai(prompt: str, max_tokens: int = 350, json_mode: bool = False) -> str:
-        models = ("openai/gpt-oss-120b", "llama-3.1-8b-instant") if (json_mode or max_tokens >= 400) else ("llama-3.1-8b-instant", "openai/gpt-oss-120b")
-        for mdl in models:
-
+async def ask_ai(prompt: str, max_tokens: int = 600, json_mode: bool = False) -> str:
+    models = ("openai/gpt-oss-120b", "llama-3.1-8b-instant") if (json_mode or max_tokens >= 400) else ("llama-3.1-8b-instant", "openai/gpt-oss-120b")
+    for mdl in models:
         try:
             kwargs = {"model": mdl, "messages": [{"role": "user", "content": prompt}], "temperature": 0.3, "max_tokens": max_tokens}
             if json_mode:
@@ -85,6 +84,7 @@ async def ask_ai(prompt: str, max_tokens: int = 350, json_mode: bool = False) ->
         except Exception as e:
             print(f"[MDL {mdl} ERR] {e}")
     return ""
+
 
 async def cancel_event(message: types.Message, cid: int):
     cursor.execute("SELECT id, description, event_time FROM events WHERE chat_id = ? ORDER BY id DESC LIMIT 1", (cid,))

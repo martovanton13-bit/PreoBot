@@ -1,9 +1,11 @@
 import asyncio
 import json
 import os
+import re
 import sqlite3
 from datetime import datetime, timedelta
 import pytz
+import aiohttp
 from aiohttp import web
 from aiogram import Bot, Dispatcher, types, F
 from aiogram.types import MessageReactionUpdated
@@ -50,6 +52,38 @@ TRIGGERS = [
     "збираємося", "сбор", "збір", "встреча", "зустріч", "огонек", "вогник", "плюс", "+"
 ]
 
+async def get_full_band_info() -> str:
+    base_info = ""
+    for fname in ("Info.txt", "info.txt"):
+        if os.path.exists(fname):
+            try:
+                with open(fname, "r", encoding="utf-8") as f:
+                    base_info = f.read().strip()
+                break
+            except Exception as e:
+                print(f"[ПОМИЛКА ЧИТАННЯ {fname}] {e}")
+
+    if not base_info:
+        return "Інформація про гурт ще не додана у файл Info.txt."
+
+    doc_ids = re.findall(r"docs\.google\.com/document/d/([a-zA-Z0-9_-]+)", base_info)
+    docs_content = []
+    if doc_ids:
+        async with aiohttp.ClientSession() as session:
+            for doc_id in set(doc_ids):
+                export_url = f"https://google.com{doc_id}/export?format=txt"
+                try:
+                    async with session.get(export_url, timeout=10) as resp:
+                        if resp.status == 200:
+                            text = await resp.text()
+                            docs_content.append(f"--- ВМІСТ GOOGLE ДОКУМЕНТА ({doc_id}) ---\n{text.strip()}")
+                except Exception as e:
+                    print(f"[ПОМИЛКА GOOGLE DOC] {e}")
+
+    if docs_content:
+        return base_info + "\n\n" + "\n\n".join(docs_content)
+    return base_info
+
 def search_web_music_info(query: str) -> str:
     results_text = []
     try:
@@ -57,9 +91,8 @@ def search_web_music_info(query: str) -> str:
             for r in ddgs.text(query, max_results=5):
                 results_text.append(f"- {r.get('title')}: {r.get('body')}")
     except Exception as e:
-        print(f"[ОШИБКА ПОИСКА] {e}")
+        print(f"[ПОМИЛКА ПОШУКУ] {e}")
     return "\n".join(results_text) if results_text else "Нічого не знайдено в пошуку."
-
 async def analyze_chat_with_ai(chat_id: int, last_message_id: int):
     messages = chat_history.get(chat_id, [])
     if not messages:
@@ -67,9 +100,14 @@ async def analyze_chat_with_ai(chat_id: int, last_message_id: int):
 
     now_str = datetime.now(TIMEZONE).strftime("%Y-%m-%d %H:%M (%A)")
     chat_text = "\n".join(messages)
+    band_info = await get_full_band_info()
 
     prompt = f"""
     Поточна дата і час: {now_str}.
+    Довідка про наш гурт та список наших пісень:
+    ---
+    {band_info}
+    ---
     Проаналізуй листування з чату музичного гурту (українською або російською мовою):
     ---
     {chat_text}
@@ -134,6 +172,7 @@ async def send_polite_reminder(event_id: int):
         return
 
     chat_id, description, songs, event_time = row
+    band_info = await get_full_band_info()
 
     cursor.execute("SELECT user_mention FROM reactions WHERE event_id = ?", (event_id,))
     users = [r[0] for r in cursor.fetchall()]
@@ -141,6 +180,10 @@ async def send_polite_reminder(event_id: int):
 
     prompt = f"""
     Ти — дуже ввічливий, дружній і турботливий помічник музичного гурту в Telegram.
+    База знань про наш гурт та наш репертуар (використовуй ці деталі доречно):
+    ---
+    {band_info}
+    ---
     Напиши нагадування в чат ВИКЛЮЧНО українською мовою про те, що через 5 годин відбудеться подія: "{description}" (початок о {event_time}).
     Обов'язково додай гарний і чіткий список пісень/треків на цю репетицію: "{songs}" (якщо вказано 'не вказано', просто м'яко нагадай не забути ноти/тексти).
     Обов'язково ввічливо звернись і відміть тих, хто підтвердив участь реакцією: {mentions_str}.
@@ -160,14 +203,19 @@ async def send_polite_reminder(event_id: int):
 async def answer_direct_question(message: types.Message, chat_id: int):
     recent_context = "\n".join(chat_history.get(chat_id, [])[-15:])
     clean_question = message.text.replace("@Groq", "").replace("@groq", "").replace("@Preo_kids_bot", "").strip()
+    band_info = await get_full_band_info()
 
     try:
         await bot.send_chat_action(chat_id=chat_id, action="typing")
 
         query_prompt = f"""
         Користувач поставив запитання: "{clean_question}".
-        Якщо питання стосується музики (темп BPM, тональність, акорди, текст пісні, виконавець), склади 1 короткий пошуковий запит для DuckDuckGo, щоб знайти точні дані (наприклад: "Океан Ельзи Обійми BPM темп" або "назва пісні акорди").
-        Якщо це звичайне питання, яке не потребує пошуку (наприклад, "привіт" або питання про листування), поверни слово NONE.
+        Ось база знань про наш гурт та вміст нашого Google Документа з піснями:
+        ---
+        {band_info}
+        ---
+        Якщо відповідь вже є у базі знань гурту / списку пісень АБО це питання про учасників/посилання/листування, поверни слово NONE.
+        Якщо питання стосується зовнішньої музики (темп BPM, тональність, акорди пісні, якої немає в документі), склади 1 короткий пошуковий запит для DuckDuckGo.
         Поверни ТІЛЬКИ пошуковий запит або NONE.
         """
         q_resp = await ai_client.chat.completions.create(
@@ -184,16 +232,20 @@ async def answer_direct_question(message: types.Message, chat_id: int):
 
         prompt = f"""
         Ти — ввічливий, розумний і дружній ШІ-помічник музичного гурту в Telegram.
+        База знань про наш колектив та вміст нашого Google Документа (спирайся на них в першу чергу!):
+        ---
+        {band_info}
+        ---
         Останні повідомлення з чату (для контексту):
         ---
         {recent_context}
         ---
-        Свіжі дані з пошуку в інтернеті за запитом "{search_query}":
+        Свіжі дані з пошуку в інтернеті (якщо робився пошук):
         ---
         {web_data}
         ---
         Учасник {message.from_user.first_name} запитав: "{clean_question}".
-        Використай знайдені в інтернеті дані (вкажи точний BPM, тональність або акорди, якщо вони знайшлися; якщо в пошуку немає точної цифри — чесно скажи про це).
+        Якщо просять посилання на акорди чи слова — надай відповідне посилання з бази знань.
         Відповідай ввічливо, чітко і ВИКЛЮЧНО українською мовою! Ніколи не використовуй російську мову, навіть якщо питання поставлене російською.
         """
         response = await ai_client.chat.completions.create(
@@ -246,5 +298,49 @@ async def handle_reaction(event: MessageReactionUpdated):
 
     if event.new_reaction:
         cursor.execute(
+            "INSERT OR IGNORE INTO reactions (event_id, user_id, user_mention) VALUES (?, ?, ?)",
+            (event_id, user.id, mention)
+        )
+        conn.commit()
+    else:
+        cursor.execute("DELETE FROM reactions WHERE event_id = ? AND user_id = ?", (event_id, user.id))
+        conn.commit()
+
+async def health_check(request):
+    return web.Response(text="Bot is alive!")
+
+async def start_web_server():
+    app = web.Application()
+    app.router.add_get("/", health_check)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    port = int(os.environ.get("PORT", 8080))
+    site = web.TCPSite(runner, "0.0.0.0", port)
+    await site.start()
+
+async def main():
+    try:
+        cursor.execute("SELECT songs FROM events LIMIT 1")
+    except sqlite3.OperationalError:
+        cursor.execute("DROP TABLE events")
+        cursor.execute("""
+            CREATE TABLE events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                chat_id INTEGER,
+                message_id INTEGER,
+                description TEXT,
+                songs TEXT,
+                event_time TEXT
+            )
+        """)
+        conn.commit()
+
+    scheduler.start()
+    await start_web_server()
+    print("Бот запущений у хмарному режимі 24/7 з Google Docs...")
+    await dp.start_polling(bot, allowed_updates=["message", "message_reaction"])
+
+if __name__ == "__main__":
+    asyncio.run(main())
 
 

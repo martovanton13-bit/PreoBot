@@ -72,19 +72,25 @@ def search_web(q: str) -> str:
     except Exception:
         return ""
 
-async def ask_ai(prompt: str, max_tokens: int = 600, json_mode: bool = False) -> str:
-    models = ("openai/gpt-oss-120b", "llama-3.1-8b-instant") if (json_mode or max_tokens >= 400) else ("llama-3.1-8b-instant", "openai/gpt-oss-120b")
+async def ask_ai(prompt: str, max_tokens: int = 1200, json_mode: bool = False) -> str:
+    models = ("openai/gpt-oss-120b", "llama-3.3-70b-versatile")
     for mdl in models:
         try:
-            kwargs = {"model": mdl, "messages": [{"role": "user", "content": prompt}], "temperature": 0.3, "max_tokens": max_tokens}
+            resp = await ai_client.chat.completions.create(
+                model=mdl,
+                messages=[{"role": "user", "content": prompt}],
+                temperature=0.3,
+                max_tokens=max_tokens
+            )
+            txt = resp.choices[0].message.content or ""
             if json_mode:
-                kwargs["response_format"] = {"type": "json_object"}
-            resp = await ai_client.chat.completions.create(**kwargs)
-            return resp.choices[0].message.content
+            m = re.search(r"\{.*\}", txt, re.DOTALL)
+                if m:
+                    return m.group(0)
+            return txt
         except Exception as e:
             print(f"[MDL {mdl} ERR] {e}")
     return ""
-
 
 async def cancel_event(message: types.Message, cid: int):
     cursor.execute("SELECT id, description, event_time FROM events WHERE chat_id = ? ORDER BY id DESC LIMIT 1", (cid,))

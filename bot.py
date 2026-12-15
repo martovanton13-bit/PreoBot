@@ -84,13 +84,14 @@ async def ask_ai(prompt: str, max_tokens: int = 1200, json_mode: bool = False) -
             )
             txt = resp.choices[0].message.content or ""
             if json_mode:
-            m = re.search(r"\{.*\}", txt, re.DOTALL)
-                if m:
-                    return m.group(0)
+                s, e = txt.find("{"), txt.rfind("}")
+                if s != -1 and e != -1:
+                    return txt[s:e+1]
             return txt
         except Exception as e:
             print(f"[MDL {mdl} ERR] {e}")
     return ""
+
 
 async def cancel_event(message: types.Message, cid: int):
     cursor.execute("SELECT id, description, event_time FROM events WHERE chat_id = ? ORDER BY id DESC LIMIT 1", (cid,))

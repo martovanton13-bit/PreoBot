@@ -153,7 +153,7 @@ async def on_poll_ans(ans: PollAnswer):
     mention = f"@{ans.user.username}" if ans.user.username else ans.user.first_name
     if any(o in json.loads(row[1] or "[0]") for o in ans.option_ids):
         cursor.execute("INSERT OR IGNORE INTO reactions (event_id, user_id, user_mention) VALUES (?, ?, ?)", (row[0], ans.user.id, mention))
-    else:    else:
+    else:
         cursor.execute("DELETE FROM reactions WHERE event_id = ? AND user_id = ?", (row[0], ans.user.id))
     conn.commit()
 

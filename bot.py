@@ -127,14 +127,37 @@ async def answer_q(message: types.Message, chat_id: int):
     band = await get_band_info()
     try:
         await bot.send_chat_action(chat_id=chat_id, action="typing")
-        qr = await ai_client.chat.completions.create(model="openai/gpt-oss-120b", messages=[{"role": "user", "content": f"База:\n{band}\nПитання: '{q}'. Якщо відповідь є в базі чи чаті — NONE. Інакше 1 пошуковий запит для інтернету. Тільки запит або NONE."}], temperature=0.1)
+        qr = await ai_client.chat.completions.create(
+            model="openai/gpt-oss-120b",
+            messages=[{"role": "user", "content": f"Питання користувача: '{q}'.\nЯкщо питання стосується нашого гурту PreoKids, учасників чи нашого чату — поверни NONE.\nЯкщо це загальновідомий факт (наприклад, хто такий Пушкін, Шевченко, теорія музики) — можеш повернути NONE або короткий запит.\nЯкщо потрібні свіжі дані з інтернету (погода, новини, акорди, BPM, відео, ціни, події) — поверни 1 точний пошуковий запит. Поверни ТІЛЬКИ пошуковий запит або NONE."}],
+            temperature=0.1
+        )
         sq = qr.choices[0].message.content.strip().strip('"')
         web_data = await asyncio.get_running_loop().run_in_executor(None, search_web, sq) if sq and sq != "NONE" else ""
-        prompt = f"""Ти ввічливий ШІ-помічник гурту PreoKids.\nБаза:\n{band}\nЧат:\n{full_chat}\nІнтернет:\n{web_data}\nПитання від {message.from_user.first_name}: "{q}".\nВідповідай ВИКЛЮЧНО українською мовою! Спирайся на базу та чат, не вигадуй факти."""
-        resp = await ai_client.chat.completions.create(model="openai/gpt-oss-120b", messages=[{"role": "user", "content": prompt}], temperature=0.4)
+        prompt = f"""Ти — розумний, ерудований та дружній ШІ-помічник музичного гурту PreoKids з доступом до інтернету та всіх світових знань.
+База знань про наш гурт PreoKids та наш Google Документ:
+---
+{band}
+---
+Історія нашого чату:
+---
+{full_chat}
+---
+Свіжі результати пошуку в інтернеті:
+---
+{web_data}
+---
+Учасник {message.from_user.first_name} запитав: "{q}".
+
+Правила відповіді:
+1. Відповідай ВИКЛЮЧНО українською мовою!
+2. Якщо питання про наш гурт PreoKids чи переписку — спирайся на базу знань і чат (не вигадуй неіснуючих учасників чи пісень гурту).
+3. Якщо питання про будь-що інше у світі (історія, люди, музика, теорія, технології, погода, новини) — сміливо використовуй усі свої знання та результати пошуку в інтернеті, давай повну та точну відповідь!"""
+        resp = await ai_client.chat.completions.create(model="openai/gpt-oss-120b", messages=[{"role": "user", "content": prompt}], temperature=0.5)
         await message.reply(resp.choices[0].message.content)
     except Exception as e:
         print(f"[Q ERR] {e}")
+
 
 @dp.message(F.chat.type.in_({"group", "supergroup"}), F.poll)
 async def on_poll(message: types.Message):

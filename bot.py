@@ -255,9 +255,7 @@ async def main():
     app = web.Application()
     app.router.add_get("/", lambda r: web.Response(text="Bot is alive!"))
     runner = web.AppRunner(app)
-    await runner.setup()
-    await web.TCPSite(runner, "0.0.0.0", int(os.environ.get("PORT", 8080))).start()
-    print("Бот запущений з нічним дайджестом о 23:00!")
-    await dp.start_polling(bot, allowed_updates=["message", "message_reaction", "poll_answer"])
+    if __name__ == "__main__":
+    asyncio.run(main())
 
 

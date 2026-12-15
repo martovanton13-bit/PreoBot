@@ -37,7 +37,12 @@ def get_chat(cid: int, limit: int = 150) -> str:
     rows.reverse()
     return "\n".join([f"[ID:{r[0]} | {r[3]}] {r[1]}: {r[2]}" for r in rows])
 
+_band_cache = {"text": "", "ts": 0}
+
 async def get_band_info() -> str:
+    now_ts = datetime.now().timestamp()
+    if _band_cache["text"] and (now_ts - _band_cache["ts"] < 300):
+        return _band_cache["text"]
     base = ""
     for fn in ("Info.txt", "info.txt"):
         if os.path.exists(fn):
@@ -51,19 +56,22 @@ async def get_band_info() -> str:
         url = "".join(["https://", "docs.", "google.", "com/document/d/", doc_id, "/export?format=txt"])
         try:
             async with aiohttp.ClientSession() as s:
-                async with s.get(url, timeout=10) as r:
+                async with s.get(url, timeout=5) as r:
                     if r.status == 200:
                         docs.append(f"--- GOOGLE DOC ---\n{(await r.text()).strip()}")
         except Exception:
             pass
-    return base + ("\n\n" + "\n\n".join(docs) if docs else "")
+    res = base + ("\n\n" + "\n\n".join(docs) if docs else "")
+    _band_cache["text"] = res
+    _band_cache["ts"] = now_ts
+    return res
 
 def search_web(q: str) -> str:
     try:
         with DDGS() as d:
-            return "\n".join([f"- {r.get('title')}: {r.get('body')}" for r in d.text(q, max_results=5)]) or "Нічого не знайдено."
+            return "\n".join([f"- {r.get('title')}: {r.get('body')}" for r in d.text(q, max_results=3)]) or ""
     except Exception:
-        return "Нічого не знайдено."
+        return ""
 
 async def cancel_event(message: types.Message, cid: int):
     cursor.execute("SELECT id, description, event_time FROM events WHERE chat_id = ? ORDER BY id DESC LIMIT 1", (cid,))
@@ -88,7 +96,7 @@ async def analyze_chat(message: types.Message, cid: int, last_mid: int, poll_id:
     p_hint = f"\nОпитування: {[(i, o) for i, o in enumerate(opts)]}. Вкажи yes_options — індекси згоди (напр. [0])." if poll_id and opts else ""
     prompt = f"""Зараз: {now.strftime('%Y-%m-%d %H:%M (%A)')} (рік {now.year}). Вже заплановані: {ex}.\nЧат:\n{full_chat}\nЗнайди нову майбутню репетицію/подію з часом ТА збором реакцій або опитуванням.{p_hint}\nЗбери всі пісні, які обговорювали для цієї репи по всьому чату (інакше 'не вказано'). JSON: {{"found": true/false, "description": "суть українською", "songs": "пісні", "event_time": "YYYY-MM-DD HH:MM", "target_message_id": число, "yes_options": [0]}}"""
     try:
-        resp = await ai_client.chat.completions.create(model="openai/gpt-oss-120b", messages=[{"role": "user", "content": prompt}], response_format={"type": "json_object"}, temperature=0.1)
+        resp = await ai_client.chat.completions.create(model="llama-3.3-70b-versatile", messages=[{"role": "user", "content": prompt}], response_format={"type": "json_object"}, temperature=0.1)
         data = json.loads(resp.choices[0].message.content)
         if data.get("found"):
             ev_dt = TIMEZONE.localize(datetime.strptime(data["event_time"], "%Y-%m-%d %H:%M"))
@@ -98,7 +106,7 @@ async def analyze_chat(message: types.Message, cid: int, last_mid: int, poll_id:
                 ev_id = cursor.lastrowid
                 conn.commit()
                 scheduler.add_job(send_reminder, "date", run_date=rem_dt, args=[ev_id], id=f"event_{ev_id}")
-                await message.reply(f"Записав! Відстежую учасників і нагадаю про «{data['description']}» о {rem_dt.strftime('%H:%M')} (за 5 год до репи) 🎸")
+                await message.reply(f"Записав! Нагадаю про «{data['description']}» о {rem_dt.strftime('%H:%M')} (за 5 год до репи) 🎸")
             else:
                 await message.reply(f"Бачу подію на {data['event_time']}, але до неї менше 5 годин, таймер не ставив ⏰")
     except Exception as e:
@@ -114,27 +122,35 @@ async def send_reminder(ev_id: int):
     full_chat = get_chat(cid, 150)
     cursor.execute("SELECT user_mention FROM reactions WHERE event_id = ?", (ev_id,))
     mentions = ", ".join([r[0] for r in cursor.fetchall()]) or "друзі (ніхто ще не відмітився)"
-    prompt = f"""Ти ввічливий помічник гурту PreoKids. База гурту:\n{band}\nЧат:\n{full_chat}\nНапиши нагадування ВИКЛЮЧНО українською мовою про репу через 5 годин: "{desc}" о {ev_time}. Попередні пісні: "{songs}" (доповни, якщо в чаті дописали ще). Відміть учасників: {mentions}. В кінці чітко підсумуй: які саме пісні граємо та о котрій репетиція! Без російської!"""
+    prompt = f"""Ти ввічливий помічник гурту PreoKids. База:\n{band}\nЧат:\n{full_chat}\nНапиши стисле нагадування ВИКЛЮЧНО українською про репу через 5 годин: "{desc}" о {ev_time}. Пісні: "{songs}" (доповни, якщо в чаті дописали ще). Відміть учасників: {mentions}. В кінці чітко підсумуй: які пісні граємо та о котрій репа! Без води."""
     try:
-        resp = await ai_client.chat.completions.create(model="openai/gpt-oss-120b", messages=[{"role": "user", "content": prompt}], temperature=0.7)
+        resp = await ai_client.chat.completions.create(model="llama-3.3-70b-versatile", messages=[{"role": "user", "content": prompt}], temperature=0.6)
         await bot.send_message(chat_id=cid, text=resp.choices[0].message.content)
     except Exception as e:
         print(f"[SEND ERR] {e}")
 
 async def answer_q(message: types.Message, cid: int):
-    full_chat = get_chat(cid, 150)
+    full_chat = get_chat(cid, 100)
     q = message.text.replace("@Groq", "").replace("@groq", "").replace("@Preo_kids_bot", "").strip()
     band = await get_band_info()
     try:
         await bot.send_chat_action(chat_id=cid, action="typing")
-        qr = await ai_client.chat.completions.create(model="openai/gpt-oss-120b", messages=[{"role": "user", "content": f"Питання: '{q}'. Якщо це про гурт PreoKids, учасників чи наш чат — поверни NONE. Якщо це загальновідомий факт — NONE або запит. Якщо потрібні свіжі дані з інтернету (погода, новини, акорди, BPM, відео) — поверни 1 пошуковий запит. Тільки запит або NONE."}], temperature=0.1)
-        sq = qr.choices[0].message.content.strip().strip('"')
-        web_data = await asyncio.get_running_loop().run_in_executor(None, search_web, sq) if sq and sq != "NONE" else ""
-        prompt = f"""Ти — розумний, ерудований ШІ-помічник гурту PreoKids з доступом до інтернету та всіх світових знань.\nБаза гурту:\n{band}\nЧат:\n{full_chat}\nІнтернет:\n{web_data}\nПитання від {message.from_user.first_name}: "{q}".\nПравила: 1) Відповідай ВИКЛЮЧНО українською! 2) Якщо про гурт PreoKids чи чат — спирайся на базу та чат, не вигадуй учасників чи пісні гурту. 3) Якщо про будь-що інше у світі (історія, люди, музика, погода, новини) — використовуй усі свої знання та інтернет, відповідай повно і точно!"""
-        resp = await ai_client.chat.completions.create(model="openai/gpt-oss-120b", messages=[{"role": "user", "content": prompt}], temperature=0.5)
+        need_web = any(w in q.lower() for w in ["погода", "новини", "курс", "акорди", "аккорды", "bpm", "темп", "відео", "кліп", "зараз", "сьогодні"])
+        web_data = await asyncio.get_running_loop().run_in_executor(None, search_web, q) if need_web else ""
+        prompt = f"""Ти швидкий, розумний ШІ-помічник гурту PreoKids.
+База гурту:\n{band}\nЧат:\n{full_chat}\nІнтернет:\n{web_data}
+Питання від {message.from_user.first_name}: "{q}".
+СУВОРІ ПРАВИЛА:
+1. Відповідай ВИКЛЮЧНО українською мовою!
+2. ПИШИ ДУЖЕ СТИСЛО І КОРОТКО (максимум 2-4 речення, без води та довгих промов!).
+3. Якщо питання про наш гурт PreoKids чи чат — спирайся на базу та чат, не вигадуй фактів.
+4. Якщо питання про будь-що інше у світі (Ілон Маск, Шевченко, погода, музика) — відповідай чітко, використовуючи свої знання та пошук."""
+        resp = await ai_client.chat.completions.create(model="llama-3.3-70b-versatile", messages=[{"role": "user", "content": prompt}], temperature=0.4, max_tokens=350)
         await message.reply(resp.choices[0].message.content)
     except Exception as e:
         print(f"[Q ERR] {e}")
+        await message.reply("Виникла технічна заминка, спробуй ще раз за секунду 🙏")
+
 
 @dp.message(F.chat.type.in_({"group", "supergroup"}), F.poll)
 async def on_poll(message: types.Message):

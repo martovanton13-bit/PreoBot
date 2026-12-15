@@ -256,6 +256,6 @@ async def main():
     app.router.add_get("/", lambda r: web.Response(text="Bot is alive!"))
     runner = web.AppRunner(app)
     if __name__ == "__main__":
-    asyncio.run(main())
+        asyncio.run(main())
 
 

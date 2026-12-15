@@ -107,17 +107,41 @@ async def cancel_event(message: types.Message, cid: int):
     await message.reply(f"Скасував нагадування: «{row[1]}» ({row[2]}) ✅")
 
 async def analyze_chat(message: types.Message, cid: int, last_mid: int, poll_id: str = None, opts: list = None):
-    full_chat = get_chat(cid, 50)
+    full_chat = get_chat(cid, 40)
     if not full_chat:
         return
     now = datetime.now(TIMEZONE)
     cursor.execute("SELECT event_time, description FROM events WHERE chat_id = ?", (cid,))
     ex = ", ".join([f"{e[1]} ({e[0]})" for e in cursor.fetchall()]) or "немає"
     p_hint = f"\nОпитування: {[(i, o) for i, o in enumerate(opts)]}. Вкажи yes_options — індекси згоди (напр. [0])." if poll_id and opts else ""
-    prompt = f"""Зараз: {now.strftime('%Y-%m-%d %H:%M (%A)')} (рік {now.year}). Вже заплановані: {ex}.\nЧат:\n{full_chat}\nЗнайди нову майбутню репу/подію з часом ТА збором реакцій або опитуванням.{p_hint}\nЗбери всі пісні для цієї репи з чату (інакше 'не вказано'). JSON: {{"found": true/false, "description": "суть українською", "songs": "пісні", "event_time": "YYYY-MM-DD HH:MM", "target_message_id": число, "yes_options": [0]}}"""
-    raw = await ask_ai(prompt, max_tokens=250, json_mode=True)
+    prompt = f"""Зараз: {now.strftime('%Y-%m-%d %H:%M (%A)')} (рік {now.year}). Вже заплановані: {ex}.
+Чат:
+{full_chat}
+Завдання: Знайди найновішу домовленість про майбутню репетицію/подію із зазначенням часу ТА проханням ставити реакції або опитуванням.{p_hint}
+Збери пісні, які обговорювали для цієї репи (інакше 'не вказано').
+Поверни ТІЛЬКИ валідний JSON без зайвого тексту:
+{{"found": true, "description": "суть українською", "songs": "пісні", "event_time": "YYYY-MM-DD HH:MM", "target_message_id": {last_mid}, "yes_options": [0]}}
+Якщо нової події з часом немає, поверни {{"found": false}}."""
+    raw = await ask_ai(prompt, max_tokens=1500, json_mode=True)
+    print(f"[RAW AI] {raw}")
     if not raw:
         return
+    try:
+        data = json.loads(raw)
+        if data.get("found"):
+            ev_dt = TIMEZONE.localize(datetime.strptime(data["event_time"], "%Y-%m-%d %H:%M"))
+            rem_dt = ev_dt - timedelta(hours=5)
+            if rem_dt > datetime.now(TIMEZONE):
+                cursor.execute("INSERT INTO events (chat_id, message_id, poll_id, yes_options, description, songs, event_time) VALUES (?, ?, ?, ?, ?, ?, ?)", (cid, data.get("target_message_id", last_mid), poll_id, json.dumps(data.get("yes_options", [0])), data["description"], data.get("songs", "не вказано"), data["event_time"]))
+                ev_id = cursor.lastrowid
+                conn.commit()
+                scheduler.add_job(send_reminder, "date", run_date=rem_dt, args=[ev_id], id=f"event_{ev_id}")
+                await message.reply(f"Записав! Нагадаю про «{data['description']}» о {rem_dt.strftime('%H:%M')} (за 5 год до репи) 🎸")
+            else:
+                await message.reply(f"Бачу подію на {data['event_time']}, але до неї менше 5 годин, таймер не ставив ⏰")
+    except Exception as e:
+        print(f"[AI ERR] {e}")
+
     try:
         data = json.loads(raw)
         if data.get("found"):

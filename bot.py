@@ -9,6 +9,7 @@ from aiogram import Bot, Dispatcher, types, F
 from aiogram.types import MessageReactionUpdated
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from groq import AsyncGroq
+from ddgs import DDGS
 
 # ================= НАСТРОЙКИ =================
 TELEGRAM_TOKEN = "9238911886:AAGRjFIvOGuuS1XwgxcnjiKdccu_GO9ZKNI"
@@ -48,6 +49,16 @@ TRIGGERS = [
     "репа", "репу", "репі", "репетиц", "реакц", "собираемся", "збираємось",
     "збираємося", "сбор", "збір", "встреча", "зустріч", "огонек", "вогник", "плюс", "+"
 ]
+
+def search_web_music_info(query: str) -> str:
+    results_text = []
+    try:
+        with DDGS() as ddgs:
+            for r in ddgs.text(query, max_results=5):
+                results_text.append(f"- {r.get('title')}: {r.get('body')}")
+    except Exception as e:
+        print(f"[ОШИБКА ПОИСКА] {e}")
+    return "\n".join(results_text) if results_text else "Ничего не найдено в поиске."
 
 async def analyze_chat_with_ai(chat_id: int, last_message_id: int):
     messages = chat_history.get(chat_id, [])
@@ -148,21 +159,47 @@ async def send_polite_reminder(event_id: int):
 
 async def answer_direct_question(message: types.Message, chat_id: int):
     recent_context = "\n".join(chat_history.get(chat_id, [])[-15:])
-    prompt = f"""
-    Ты — вежливый, умный и дружелюбный ИИ-помощник музыкальной группы в Telegram.
-    Вот последние сообщения из чата для контекста (если вопрос касается переписки):
-    ---
-    {recent_context}
-    ---
-    Участник {message.from_user.first_name} обратился к тебе с вопросом: "{message.text}".
-    Ответь вежливо, по делу и на том же языке, на котором задан вопрос (украинском или русском). Не пиши слишком длинно.
-    """
+    clean_question = message.text.replace("@Groq", "").replace("@groq", "").replace("@Preo_kids_bot", "").strip()
+
     try:
         await bot.send_chat_action(chat_id=chat_id, action="typing")
+
+        query_prompt = f"""
+        Пользователь задал вопрос: "{clean_question}".
+        Если вопрос касается музыки (темп BPM, тональность, аккорды, текст песни, исполнитель), составь 1 короткий поисковый запрос для DuckDuckGo, чтобы найти точные данные (например: "Океан Ельзи Обійми BPM темп" или "название песни аккорды").
+        Если это обычный вопрос, не требующий поиска (например, "привет" или вопрос про переписку), верни слово NONE.
+        Верни ТОЛЬКО поисковый запрос или NONE.
+        """
+        q_resp = await ai_client.chat.completions.create(
+            model="openai/gpt-oss-120b",
+            messages=[{"role": "user", "content": query_prompt}],
+            temperature=0.1
+        )
+        search_query = q_resp.choices[0].message.content.strip().strip('"')
+
+        web_data = ""
+        if search_query and search_query != "NONE":
+            loop = asyncio.get_running_loop()
+            web_data = await loop.run_in_executor(None, search_web_music_info, search_query)
+
+        prompt = f"""
+        Ты — вежливый, умный и дружелюбный ИИ-помощник музыкальной группы в Telegram.
+        Последние сообщения из чата (для контекста):
+        ---
+        {recent_context}
+        ---
+        Свежие данные из поиска в интернете по запросу "{search_query}":
+        ---
+        {web_data}
+        ---
+        Участник {message.from_user.first_name} спросил: "{clean_question}".
+        Используй найденные в интернете данные (укажи точный BPM, тональность или аккорды, если они нашлись; если в поиске нет точной цифры — честно скажи об этом).
+        Ответь вежливо, четко и на том же языке, на котором задан вопрос (украинском или русском).
+        """
         response = await ai_client.chat.completions.create(
             model="openai/gpt-oss-120b",
             messages=[{"role": "user", "content": prompt}],
-            temperature=0.7
+            temperature=0.5
         )
         await message.reply(response.choices[0].message.content)
     except Exception as e:
@@ -183,12 +220,10 @@ async def handle_group_message(message: types.Message):
 
     text_lower = message.text.lower()
 
-    # 1. Если обращаются напрямую через @Groq или @Preo_kids_bot
     if "@groq" in text_lower or "@preo_kids_bot" in text_lower:
         await answer_direct_question(message, chat_id)
         return
 
-    # 2. Иначе проверяем триггеры репетиции
     if any(word in text_lower for word in TRIGGERS):
         await analyze_chat_with_ai(chat_id, message.message_id)
 
@@ -214,12 +249,11 @@ async def handle_reaction(event: MessageReactionUpdated):
             "INSERT OR IGNORE INTO reactions (event_id, user_id, user_mention) VALUES (?, ?, ?)",
             (event_id, user.id, mention)
         )
-        conn.commit()
+                conn.commit()
     else:
         cursor.execute("DELETE FROM reactions WHERE event_id = ? AND user_id = ?", (event_id, user.id))
         conn.commit()
 
-# Веб-маячок для бесплатного хостинга Render
 async def health_check(request):
     return web.Response(text="Bot is alive!")
 
@@ -233,7 +267,6 @@ async def start_web_server():
     await site.start()
 
 async def main():
-    # Удаляем старую таблицу, если она была без колонки songs
     try:
         cursor.execute("SELECT songs FROM events LIMIT 1")
     except sqlite3.OperationalError:
@@ -252,8 +285,10 @@ async def main():
 
     scheduler.start()
     await start_web_server()
-    print("Бот запущен в облачном режиме 24/7...")
+    print("Бот запущен в облачном режиме 24/7 с живым поиском...")
     await dp.start_polling(bot, allowed_updates=["message", "message_reaction"])
 
 if __name__ == "__main__":
     asyncio.run(main())
+
+

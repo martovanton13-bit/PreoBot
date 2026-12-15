@@ -74,7 +74,7 @@ def search_web(q: str) -> str:
 
 async def ask_ai(prompt: str, max_tokens: int = 350, json_mode: bool = False) -> str:
         models = ("openai/gpt-oss-120b", "llama-3.1-8b-instant") if (json_mode or max_tokens >= 400) else ("llama-3.1-8b-instant", "openai/gpt-oss-120b")
-    for mdl in models:
+        for mdl in models:
 
         try:
             kwargs = {"model": mdl, "messages": [{"role": "user", "content": prompt}], "temperature": 0.3, "max_tokens": max_tokens}

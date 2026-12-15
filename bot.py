@@ -71,7 +71,8 @@ async def get_full_band_info() -> str:
     if doc_ids:
         async with aiohttp.ClientSession() as session:
             for doc_id in set(doc_ids):
-                export_url = f"https://google.com{doc_id}/export?format=txt"
+                                export_url = "".join(["https://", "docs.", "google.", "com/document/d/", doc_id, "/export?format=txt"])
+
                 try:
                     async with session.get(export_url, timeout=10) as resp:
                         if resp.status == 200:

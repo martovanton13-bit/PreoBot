@@ -85,12 +85,14 @@ async def analyze_chat(chat_id: int, last_msg_id: int):
     msgs = chat_history.get(chat_id, [])
     if not msgs:
         return
-    now_str = datetime.now(TIMEZONE).strftime("%Y-%m-%d %H:%M (%A)")
+    now_dt = datetime.now(TIMEZONE)
+    now_str = now_dt.strftime("%Y-%m-%d %H:%M (%A)")
     band_info = await get_full_band_info()
-    prompt = f"""Поточний час: {now_str}. База гурту:\n{band_info}\nЛистування:\n{chr(10).join(msgs)}\nЗнайди домовленість про подію з часом І прохання ставити реакції. Витягни список пісень. JSON: {{"found": true/false, "description": "суть українською", "songs": "пісні або 'не вказано'", "event_time": "YYYY-MM-DD HH:MM", "target_message_id": число}}"""
+    prompt = f"""Зараз: {now_str} (поточний рік: {now_dt.year}). База гурту:\n{band_info}\nЛистування:\n{chr(10).join(msgs)}\nЗнайди домовленість про майбутню подію з часом І прохання ставити реакції. Витягни список пісень. Обов'язково використовуй поточний рік {now_dt.year} (або наступний, якщо дата вже минула). JSON: {{"found": true/false, "description": "суть українською", "songs": "пісні або 'не вказано'", "event_time": "YYYY-MM-DD HH:MM", "target_message_id": число}}"""
     try:
         resp = await ai_client.chat.completions.create(model="openai/gpt-oss-120b", messages=[{"role": "user", "content": prompt}], response_format={"type": "json_object"}, temperature=0.1)
         data = json.loads(resp.choices[0].message.content)
+        print(f"[AI PARSED] {data}")
         if data.get("found"):
             event_dt = TIMEZONE.localize(datetime.strptime(data["event_time"], "%Y-%m-%d %H:%M"))
             remind_dt = event_dt - timedelta(hours=5)
@@ -100,6 +102,7 @@ async def analyze_chat(chat_id: int, last_msg_id: int):
                 conn.commit()
                 scheduler.add_job(send_reminder, "date", run_date=remind_dt, args=[ev_id], id=f"event_{ev_id}")
                 chat_history[chat_id] = []
+                print(f"[SCHEDULED] Нагадування на {remind_dt}")
     except Exception as e:
         print(f"[AI ERR] {e}")
 
@@ -165,7 +168,7 @@ async def on_react(event: MessageReactionUpdated):
     if event.new_reaction:
         cursor.execute("INSERT OR IGNORE INTO reactions (event_id, user_id, user_mention) VALUES (?, ?, ?)", (row[0], event.user.id, mention))
     else:
-        cursor.execute("DELETE FROM reactions (event_id = ? AND user_id = ?)", (row[0], event.user.id))
+        cursor.execute("DELETE FROM reactions WHERE event_id = ? AND user_id = ?", (row[0], event.user.id))
     conn.commit()
 
 async def health(request):

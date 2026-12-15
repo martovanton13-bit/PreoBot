@@ -3,3 +3,4 @@ groq
 apscheduler
 pytz
 aiohttp
+ddgs

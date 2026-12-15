@@ -30,6 +30,7 @@ conn.commit()
 
 chat_history = {}
 TRIGGERS = ["репа", "репу", "репі", "репетиц", "реакц", "собираемся", "збираємось", "збираємося", "сбор", "збір", "встреча", "зустріч", "огонек", "вогник", "плюс", "+"]
+CANCEL_WORDS = ["удали", "видали", "отмени", "скасуй", "перенос", "відміни", "не будет", "не буде"]
 
 async def get_full_band_info() -> str:
     base_info = ""
@@ -65,6 +66,21 @@ def search_web(query: str) -> str:
         pass
     return "\n".join(res) if res else "Нічого не знайдено."
 
+async def cancel_latest_event(message: types.Message, chat_id: int):
+    cursor.execute("SELECT id, description, event_time FROM events WHERE chat_id = ? ORDER BY id DESC LIMIT 1", (chat_id,))
+    row = cursor.fetchone()
+    if not row:
+        await message.reply("У мене зараз немає активних запланованих подій для цього чату 🙌")
+        return
+    ev_id, desc, ev_time = row
+    job_id = f"event_{ev_id}"
+    if scheduler.get_job(job_id):
+        scheduler.remove_job(job_id)
+    cursor.execute("DELETE FROM reactions WHERE event_id = ?", (ev_id,))
+    cursor.execute("DELETE FROM events WHERE id = ?", (ev_id,))
+    conn.commit()
+    await message.reply(f"Готово! Я скасував нагадування про подію: «{desc}» ({ev_time}) ✅")
+
 async def analyze_chat(chat_id: int, last_msg_id: int):
     msgs = chat_history.get(chat_id, [])
     if not msgs:
@@ -82,7 +98,7 @@ async def analyze_chat(chat_id: int, last_msg_id: int):
                 cursor.execute("INSERT INTO events (chat_id, message_id, description, songs, event_time) VALUES (?, ?, ?, ?, ?)", (chat_id, data.get("target_message_id", last_msg_id), data["description"], data.get("songs", "не вказано"), data["event_time"]))
                 ev_id = cursor.lastrowid
                 conn.commit()
-                scheduler.add_job(send_reminder, "date", run_date=remind_dt, args=[ev_id])
+                scheduler.add_job(send_reminder, "date", run_date=remind_dt, args=[ev_id], id=f"event_{ev_id}")
                 chat_history[chat_id] = []
     except Exception as e:
         print(f"[AI ERR] {e}")
@@ -130,7 +146,10 @@ async def on_msg(message: types.Message):
         chat_history[cid].pop(0)
     tl = message.text.lower()
     if "@groq" in tl or "@preo_kids_bot" in tl:
-        await answer_question(message, cid)
+        if any(cw in tl for cw in CANCEL_WORDS):
+            await cancel_latest_event(message, cid)
+        else:
+            await answer_question(message, cid)
     elif any(w in tl for w in TRIGGERS):
         await analyze_chat(cid, message.message_id)
 
@@ -146,7 +165,7 @@ async def on_react(event: MessageReactionUpdated):
     if event.new_reaction:
         cursor.execute("INSERT OR IGNORE INTO reactions (event_id, user_id, user_mention) VALUES (?, ?, ?)", (row[0], event.user.id, mention))
     else:
-        cursor.execute("DELETE FROM reactions WHERE event_id = ? AND user_id = ?", (row[0], event.user.id))
+        cursor.execute("DELETE FROM reactions (event_id = ? AND user_id = ?)", (row[0], event.user.id))
     conn.commit()
 
 async def health(request):
@@ -164,5 +183,3 @@ async def main():
 
 if __name__ == "__main__":
     asyncio.run(main())
-
-

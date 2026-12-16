@@ -280,7 +280,7 @@ async def on_react(ev: MessageReactionUpdated):
     if not ev.user:
         return
     cursor.execute("SELECT id FROM events WHERE chat_id = ? AND message_id = ?", (ev.chat.id, ev.message_id))
-        row = cursor.fetchone()
+    row = cursor.fetchone()
     if not row:
         return
     mention = f"@{ev.user.username}" if ev.user.username else ev.user.first_name
@@ -289,6 +289,29 @@ async def on_react(ev: MessageReactionUpdated):
     else:
         cursor.execute("DELETE FROM reactions WHERE event_id = ? AND user_id = ?", (row[0], ev.user.id))
     conn.commit()
+
+@dp.message(F.chat.type == "private", F.text.startswith("/watch_pass"))
+async def cmd_watch_pass(message: types.Message):
+    if not ADMIN_IDS:
+        ADMIN_IDS.add(message.from_user.id)
+    if message.from_user.id not in ADMIN_IDS:
+        return
+    uid = message.from_user.id
+    async def send_tick():
+        try:
+            await bot.send_message(uid, f"Новий пароль (на 30 сек):\n`/service_mode pass^{get_dynamic_pass()}`", parse_mode="Markdown")
+        except Exception:
+            pass
+    await send_tick()
+    scheduler.add_job(send_tick, "interval", seconds=30, id=f"pass_watch_{uid}", replace_existing=True)
+
+@dp.message(F.chat.type == "private", F.text.startswith("/stop_pass"))
+async def cmd_stop_pass(message: types.Message):
+    job = scheduler.get_job(f"pass_watch_{message.from_user.id}")
+    if job:
+        job.remove()
+        await message.reply("Автонадсилання паролів зупинено ✅")
+
 
 async def main():
     try:

@@ -45,7 +45,7 @@ async def check_antispam(message: types.Message) -> bool:
     history.append(now_t)
     _spam_tracker[key] = history
 
-    if len(history) > 20:
+    if len(history) > 12:
         try:
             member = await bot.get_chat_member(cid, uid)
             if member.status in ("administrator", "creator"):

@@ -265,7 +265,44 @@ async def send_reminder(ev_id: int):
     if ans:
         await bot.send_message(chat_id=cid, text=ans)
 
+
+async def generate_setlist(message: types.Message, cid: int, user_req: str):
+    await bot.send_chat_action(chat_id=cid, action="typing")
+    full_band = ""
+    for fn in ("Info.txt", "info.txt"):
+        if os.path.exists(fn):
+            with open(fn, "r", encoding="utf-8") as f:
+                full_band = f.read().strip()
+            break
+    for doc_id in set(re.findall(r"document/d/([a-zA-Z0-9_-]+)", full_band)):
+        url = "".join(["https://", "docs.", "google.", "com/document/d/", doc_id, "/export?format=txt"])
+        try:
+            async with aiohttp.ClientSession() as s:
+                async with s.get(url, timeout=6) as r:
+                    if r.status == 200:
+                        full_band += f"\n\n--- ПОВНИЙ СПИСОК ПІСЕНЬ ---\n{(await r.text()).strip()}"
+        except Exception:
+            pass
+    recent = get_chat(cid, 25)
+    prompt = f"""Ти професійний музичний продюсер та концертний директор гурту PreoKids.
+Ось база гурту та ПОВНИЙ список усіх наших пісень:
+---
+{full_band[:9000]}
+---
+Останні повідомлення чату (врахуй, якщо якісь пісні вже обговорювали):
+{recent}
+Запит від {message.from_user.first_name}: "{user_req}".
+
+Завдання: Склади ідеальний порядок із 3 пісень (сет-лист з 3 треків) ВИКЛЮЧНО з нашого реального списку пісень вище!
+Правила:
+1. Відповідай ВИКЛЮЧНО українською мовою!
+2. Вибери рівно 3 пісні та розстав їх у найкращому порядку (1 — старт/розігрів, 2 — розвиток/контраст, 3 — яскравий фінал).
+3. Біля кожної пісні напиши 1 коротке речення, чому саме вона стоїть на цьому місці (темп, настрій, перехід).
+4. Ніколи не вигадуй неіснуючих пісень — бери тільки ті, що є у списку вище!"""
+    ans = await ask_ai(prompt, max_tokens=600)
+    await message.reply(ans if ans else "Не вдалося скласти сет-лист, спробуй ще раз за секунду 🙏")
 async def answer_q(message: types.Message, cid: int):
+
     full_chat = get_chat(cid, 30)
     mem = get_memory(cid)
     q = message.text.replace("@Groq", "").replace("@groq", "").replace("@Preo_kids_bot", "").strip()
@@ -336,16 +373,19 @@ async def on_msg(message: types.Message):
         return
     save_msg(message.chat.id, message.message_id, message.from_user.first_name or "Учасник", message.text)
     tl = message.text.lower()
-    if "@groq" in tl or "@preo_kids_bot" in tl:
+        if "@groq" in tl or "@preo_kids_bot" in tl:
         if any(w in tl for w in CANCEL_WORDS):
             await cancel_event(message, message.chat.id)
         elif "дайджест" in tl or "запам'ятай" in tl:
             await daily_digest()
             await message.reply(f"Оновив пам'ять за останні 100 повідомлень:\n\n{get_memory(message.chat.id)}")
+        elif any(w in tl for w in ["сет-лист", "сетлист", "сет лист", "порядок пісень", "порядок песен", "3 пісні", "три пісні"]):
+            await generate_setlist(message, message.chat.id, message.text)
         else:
             await answer_q(message, message.chat.id)
     elif any(w in tl for w in TRIGGERS):
         await analyze_chat(message, message.chat.id, message.message_id)
+
 
 @dp.message_reaction()
 async def on_react(ev: MessageReactionUpdated):

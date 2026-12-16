@@ -1,4 +1,4 @@
-import asyncio, json, os, re, sqlite3, hmac, hashlib, struct, time, io
+[16.12.2026 14:08] Anton: import asyncio, json, os, re, sqlite3, hmac, hashlib, struct, time
 from datetime import datetime, timedelta
 import pytz, aiohttp
 from aiohttp import web
@@ -43,15 +43,18 @@ async def check_antispam(message: types.Message) -> bool:
         return False
     now_t = time.time()
     key = (cid, uid)
+
     if now_t < _spam_muted_until.get(key, 0):
         try:
             await message.delete()
         except Exception:
             pass
         return True
+
     history = [(t, mid) for t, mid in _spam_tracker.get(key, []) if now_t - t < 60]
     history.append((now_t, message.message_id))
     _spam_tracker[key] = history
+
     if len(history) >= 12:
         if key in _spam_lock:
             try:
@@ -67,9 +70,11 @@ async def check_antispam(message: types.Message) -> bool:
                 return False
         except Exception:
             pass
+
         to_delete = [mid for _, mid in _spam_tracker.get(key, [])]
         _spam_tracker[key] = []
         mention = f"@{message.from_user.username}" if message.from_user.username else message.from_user.first_name
+
         if key not in _spam_warned:
             _spam_warned.add(key)
             await bot.send_message(cid, f"⚠️ {mention}, схоже, що ти розсилаєш спам! Всі спам-повідомлення видалено. Якщо це продовжиться, тебе буде заблоковано в чаті на 1 годину.")
@@ -82,7 +87,7 @@ async def check_antispam(message: types.Message) -> bool:
                 await bot.send_message(cid, f"🚫 {mention} заблоковано в чаті на 1 годину за спам, а повідомлення видалено.")
             except Exception as e:
                 print(f"[MUTE ERR] {e}")
-        for mid in to_delete:
+[16.12.2026 14:08] Anton: for mid in to_delete:
             try:
                 await bot.delete_message(cid, mid)
             except Exception:
@@ -91,6 +96,9 @@ async def check_antispam(message: types.Message) -> bool:
         _spam_lock.discard(key)
         return True
     return False
+
+
+
 
 def get_dynamic_pass(offset: int = 0) -> str:
     counter = int(time.time() // 30) + offset
@@ -155,8 +163,7 @@ def search_web(q: str) -> str:
             return "\n".join([f"- {r.get('title')}: {r.get('body')}" for r in d.text(q, max_results=3)]) or ""
     except Exception:
         return ""
-
-async def ask_ai(prompt: str, max_tokens: int = 1200, json_mode: bool = False) -> str:
+[16.12.2026 14:08] Anton: async def ask_ai(prompt: str, max_tokens: int = 1200, json_mode: bool = False) -> str:
     models = ("openai/gpt-oss-120b", "llama-3.3-70b-versatile")
     for mdl in models:
         try:
@@ -170,7 +177,6 @@ async def ask_ai(prompt: str, max_tokens: int = 1200, json_mode: bool = False) -
         except Exception as e:
             print(f"[MDL {mdl} ERR] {e}")
     return ""
-
 async def daily_digest():
     cursor.execute("SELECT DISTINCT chat_id FROM chat_logs WHERE chat_id != -999")
     for (cid,) in cursor.fetchall():
@@ -197,8 +203,7 @@ async def cancel_event(message: types.Message, cid: int):
     cursor.execute("DELETE FROM chat_memory WHERE chat_id = ?", (cid,))
     conn.commit()
     await message.reply("Готово! Я видалив усі заплановані події, таймери та очистив стару історію для цього чату ✅")
-
-async def analyze_chat(message: types.Message, cid: int, last_mid: int, poll_id: str = None, opts: list = None):
+[16.12.2026 14:08] Anton: async def analyze_chat(message: types.Message, cid: int, last_mid: int, poll_id: str = None, opts: list = None):
     if cid in _analyzing_chats or is_service_mode():
         return
     _analyzing_chats.add(cid)
@@ -212,14 +217,122 @@ async def analyze_chat(message: types.Message, cid: int, last_mid: int, poll_id:
         p_hint = f"\nОпитування: {[(i, o) for i, o in enumerate(opts)]}. Вкажи yes_options — індекси згоди (напр. [0])." if poll_id and opts else ""
         prompt = f"""Зараз: {now.strftime('%Y-%m-%d %H:%M (%A)')} (рік {now.year}). Вже заплановані: {ex}.
 Останні повідомлення (найважливіше — [ID:{last_mid}]):\n{recent_chat}
+Завдання: Проаналізуй САМЕ ОСТАННЄ повідомлення [ID:{last_mid}] у контексті останніх реплік. Чи домовляються там про нову репетицію/подію із зазначенням часу?{p_hint}
+Збери пісні, які обговорювали для цієї репи (інакше 'не вказано'). Якщо така дата і час вже є у списку запланованих — поверни {{"found": false}}.
+Поверни ТІЛЬКИ JSON: {{"found": true, "description": "суть українською", "songs": "пісні", "event_time": "YYYY-MM-DD HH:MM", "target_message_id": {last_mid}, "yes_options": [0]}}"""
+        raw = await ask_ai(prompt, max_tokens=1500, json_mode=True)
+        if not raw:
+            return
+        data = json.loads(raw)
+        if data.get("found"):
+            ev_time_str = data["event_time"]
+            cursor.execute("SELECT id FROM events WHERE chat_id = ? AND event_time = ?", (cid, ev_time_str))
+            if cursor.fetchone():
+                return
+            ev_dt = TIMEZONE.localize(datetime.strptime(ev_time_str, "%Y-%m-%d %H:%M"))
+            rem_dt = ev_dt - timedelta(hours=5)
+            if rem_dt > datetime.now(TIMEZONE):
+                cursor.execute("INSERT INTO events (chat_id, message_id, poll_id, yes_options, description, songs, event_time) VALUES (?, ?, ?, ?, ?, ?, ?)", (cid, data.get("target_message_id", last_mid), poll_id, json.dumps(data.get("yes_options", [0])), data["description"], data.get("songs", "не вказано"), ev_time_str))
+                ev_id = cursor.lastrowid
+                conn.commit()
+                scheduler.add_job(send_reminder, "date", run_date=rem_dt, args=[ev_id], id=f"event_{ev_id}")
+                await message.reply(f"Записав! Нагадаю про «{data['description']}» о {rem_dt.strftime('%H:%M')} (за 5 год до репи) 🎸")
+            else:
+                await message.reply(f"Бачу подію на {ev_time_str}, але до неї менше 5 годин, таймер не ставив ⏰")
+    except Exception as e:
+        print(f"[AI ERR] {e}")
+    finally:
+        _analyzing_chats.discard(cid)
 
+async def send_reminder(ev_id: int):
+    if is_service_mode():
+        return
+    cursor.execute("SELECT chat_id, description, songs, event_time FROM events WHERE id = ?", (ev_id,))
+    row = cursor.fetchone()
+    if not row:
+        return
+    cid, desc, songs, ev_time = row
+    band = await get_band_info()
+    mem = get_memory(cid)
+    full_chat = get_chat(cid, 40)
+    cursor.execute("SELECT user_mention FROM reactions WHERE event_id = ?", (ev_id,))
+    mentions = ", ".join([r[0] for r in cursor.fetchall()]) or "друзі (ніхто ще не відмітився)"
+    prompt = f"""Ти ввічливий помічник гурту PreoKids. База:\n{band}\nДайджест:\n{mem}\nЧат:\n{full_chat}\nНапиши стисле нагадування ВИКЛЮЧНО українською про репу через 5 годин: "{desc}" о {ev_time}. Пісні: "{songs}". Відміть учасників: {mentions}. В кінці чітко підсумуй: які пісні граємо та о котрій репа! Без води."""
+    ans = await ask_ai(prompt, max_tokens=600)
+    if ans:
+        await bot.send_message(chat_id=cid, text=ans)
+[16.12.2026 14:08] Anton: async def generate_setlist(message: types.Message, cid: int, user_req: str):
+    await bot.send_chat_action(chat_id=cid, action="typing")
+    full_band = ""
+    for fn in ("Info.txt", "info.txt"):
+        if os.path.exists(fn):
+            with open(fn, "r", encoding="utf-8") as f:
+                full_band = f.read().strip()
+            break
+    for doc_id in set(re.findall(r"document/d/([a-zA-Z0-9_-]+)", full_band)):
+        url = "".join(["https://", "docs.", "google.", "com/document/d/", doc_id, "/export?format=txt"])
+        try:
+            async with aiohttp.ClientSession() as s:
+                async with s.get(url, timeout=6) as r:
+                    if r.status == 200:
+                        full_band += f"\n\n--- ПОВНИЙ СПИСОК ПІСЕНЬ ---\n{(await r.text()).strip()}"
+        except Exception:
+            pass
+    recent = get_chat(cid, 25)
+    prompt = f"""Ти професійний музичний продюсер та концертний директор гурту PreoKids.
+Ось база гурту та ПОВНИЙ список усіх наших пісень:
+---
+{full_band[:9000]}
+---
+Останні повідомлення чату (врахуй, якщо якісь пісні вже обговорювали):
+{recent}
+Запит від {message.from_user.first_name}: "{user_req}".
+
+Завдання: Склади ідеальний порядок із 3 пісень (сет-лист з 3 треків) ВИКЛЮЧНО з нашого реального списку пісень вище!
+Правила:
+1. Відповідай ВИКЛЮЧНО українською мовою!
+2. Вибери рівно 3 пісні та розстав їх у найкращому порядку (1 — старт/розігрів, 2 — розвиток/контраст, 3 — яскравий фінал).
+3. Біля кожної пісні напиши 1 коротке речення, чому саме вона стоїть на цьому місці (темп, настрій, перехід).
+4. Ніколи не вигадуй неіснуючих пісень — бери тільки ті, що є у списку вище!"""
+    ans = await ask_ai(prompt, max_tokens=600)
+    await message.reply(ans if ans else "Не вдалося скласти сет-лист, спробуй ще раз за секунду 🙏")
+async def answer_q(message: types.Message, cid: int):
+
+    full_chat = get_chat(cid, 30)
+    mem = get_memory(cid)
+    q = message.text.replace("@Groq", "").replace("@groq", "").replace("@Preo_kids_bot", "").strip()
+    band = await get_band_info()
+    await bot.send_chat_action(chat_id=cid, action="typing")
+    need_web = any(w in q.lower() for w in ["погода", "новини", "курс", "акорди", "аккорды", "bpm", "темп", "відео", "кліп", "зараз", "сьогодні"])
+    web_data = await asyncio.get_running_loop().run_in_executor(None, search_web, q) if need_web else ""
+    prompt = f"""Ти швидкий, розумний ШІ-помічник гурту PreoKids.
+База:\n{band}\nДайджест:\n{mem}\nЧат:\n{full_chat}\nІнтернет:\n{web_data}
+Питання від {message.from_user.first_name}: "{q}".
+ПРАВИЛА: 1) Відповідай ВИКЛЮЧНО українською мовою! 2) ПИШИ ДУЖЕ СТИСЛО І КОРОТКО (максимум 2-4 речення, без води!). 3) Якщо про гурт PreoKids чи чат — спирайся на базу, дайджест і чат, не вигадуй фактів. 4) Якщо про будь-що інше у світі — відповідай чітко, використовуючи свої знання та пошук."""
+    ans = await ask_ai(prompt, max_tokens=400)
+    await message.reply(ans if ans else "Зараз сервіс трохи перевантажений, спробуй ще раз за хвилину 🙏")
+
+@dp.message(F.chat.type == "private", F.text.startswith("/get_pass"))
+async def cmd_get_pass(message: types.Message):
+    if not ADMIN_IDS:
+        ADMIN_IDS.add(message.from_user.id)
+    if message.from_user.id not in ADMIN_IDS:
+        return
+    left = 30 - int(time.time() % 30)
+    await message.reply(f"Поточний пароль (діє ще {left} сек):\n`/service_mode pass^{get_dynamic_pass()}`", parse_mode="Markdown")
+
+@dp.message(F.text.regexp(r"^/service[_ ]mode\s+pass\^(\d{20})$"))
+async def cmd_service_mode(message: types.Message):
+    m = re.match(r"^/service[_ ]mode\s+pass\^(\d{20})$", message.text.strip())
+    if not m:
+        return
+    entered = m.group(1)
     if entered in (get_dynamic_pass(0), get_dynamic_pass(-1)):
         new_state = not is_service_mode()
         set_service_mode(new_state)
         ADMIN_IDS.add(message.from_user.id)
         await message.reply("Сервісний режим УВІМКНЕНО 🛠" if new_state else "Сервісний режим ВИМКНЕНО ✅")
-
-@dp.message(F.chat.type.in_({"group", "supergroup"}), F.poll)
+[16.12.2026 14:08] Anton: @dp.message(F.chat.type.in_({"group", "supergroup"}), F.poll)
 async def on_poll(message: types.Message):
     if is_service_mode():
         return
@@ -242,37 +355,11 @@ async def on_poll_ans(ans: PollAnswer):
         cursor.execute("DELETE FROM reactions WHERE event_id = ? AND user_id = ?", (row[0], ans.user.id))
     conn.commit()
 
-@dp.message(F.chat.type.in_({"group", "supergroup"}), F.voice)
-async def on_voice(message: types.Message):
-    if not message.from_user or message.from_user.is_bot:
-        return
-    if await check_antispam(message):
-        return
-    if is_service_mode():
-        return
-    try:
-        file_info = await bot.get_file(message.voice.file_id)
-        buf = io.BytesIO()
-        await bot.download_file(file_info.file_path, destination=buf)
-        buf.seek(0)
-        buf.name = "voice.ogg"
-        tr = await ai_client.audio.transcriptions.create(file=buf, model="whisper-large-v3-turbo", response_format="text")
-        text = (tr if isinstance(tr, str) else getattr(tr, "text", "")).strip()
-        if text:
-            sender = message.from_user.first_name or "Учасник"
-            save_msg(message.chat.id, message.message_id, sender, f"[Голосове]: {text}")
-            await message.reply(f"🎙 Розшифровка: {text}")
-            if any(w in text.lower() for w in TRIGGERS):
-                await analyze_chat(message, message.chat.id, message.message_id)
-    except Exception as e:
-        print(f"[VOICE ERR] {e}")
-
 @dp.message(F.chat.type.in_({"group", "supergroup"}), F.text)
 async def on_msg(message: types.Message):
-    if not message.from_user or message.from_user.is_bot:
-        return
     if await check_antispam(message):
         return
+
     if is_service_mode():
         tl = message.text.lower()
         if "@groq" in tl or "@preo_kids_bot" in tl:
@@ -293,6 +380,7 @@ async def on_msg(message: types.Message):
     elif any(w in tl for w in TRIGGERS):
         await analyze_chat(message, message.chat.id, message.message_id)
 
+
 @dp.message_reaction()
 async def on_react(ev: MessageReactionUpdated):
     if not ev.user:
@@ -308,7 +396,29 @@ async def on_react(ev: MessageReactionUpdated):
         cursor.execute("DELETE FROM reactions WHERE event_id = ? AND user_id = ?", (row[0], ev.user.id))
     conn.commit()
 
-async def main():
+@dp.message(F.chat.type == "private", F.text.startswith("/watch_pass"))
+async def cmd_watch_pass(message: types.Message):
+    if not ADMIN_IDS:
+        ADMIN_IDS.add(message.from_user.id)
+    if message.from_user.id not in ADMIN_IDS:
+        return
+    uid = message.from_user.id
+    async def send_tick():
+        try:
+                        await bot.send_message(uid, f"Новий пароль (на 30 сек):\n/service_mode pass^{get_dynamic_pass()}")
+
+        except Exception:
+            pass
+    await send_tick()
+    scheduler.add_job(send_tick, "interval", seconds=30, id=f"pass_watch_{uid}", replace_existing=True)
+
+@dp.message(F.chat.type == "private", F.text.startswith("/stop_pass"))
+async def cmd_stop_pass(message: types.Message):
+    job = scheduler.get_job(f"pass_watch_{message.from_user.id}")
+    if job:
+        job.remove()
+        await message.reply("Автонадсилання паролів зупинено ✅")
+[16.12.2026 14:08] Anton: async def main():
     try:
         cursor.execute("SELECT poll_id FROM events LIMIT 1")
     except sqlite3.OperationalError:
@@ -322,10 +432,9 @@ async def main():
     runner = web.AppRunner(app)
     await runner.setup()
     await web.TCPSite(runner, "0.0.0.0", int(os.environ.get("PORT", 8080))).start()
-    print("Бот запущений з розшифровкою голосових!")
+    print("Бот запущений із системою безпеки!")
     await dp.start_polling(bot, allowed_updates=["message", "message_reaction", "poll_answer"])
 
-if __name__ == "__main__":
+if name == "main":
     asyncio.run(main())
-
     

@@ -3,7 +3,7 @@ from datetime import datetime, timedelta
 import pytz, aiohttp
 from aiohttp import web
 from aiogram import Bot, Dispatcher, types, F
-from aiogram.types import MessageReactionUpdated, PollAnswer
+from aiogram.types import MessageReactionUpdated, PollAnswer, ChatPermissions
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from groq import AsyncGroq
 from ddgs import DDGS
@@ -31,6 +31,48 @@ TRIGGERS = ["репа", "репу", "репі", "репетиц", "реакц", 
 CANCEL_WORDS = ["удали", "видали", "отмени", "скасуй", "перенос", "відміни", "не будет", "не буде", "очисти"]
 _cache = {"text": "", "ts": 0}
 _analyzing_chats = set()
+_spam_tracker = {}
+_spam_warned = set()
+
+async def check_antispam(message: types.Message) -> bool:
+    uid = message.from_user.id
+    cid = message.chat.id
+    if uid in ADMIN_IDS:
+        return False
+    now_t = time.time()
+    key = (cid, uid)
+    history = [t for t in _spam_tracker.get(key, []) if now_t - t < 60]
+    history.append(now_t)
+    _spam_tracker[key] = history
+
+    if len(history) > 20:
+        try:
+            member = await bot.get_chat_member(cid, uid)
+            if member.status in ("administrator", "creator"):
+                return False
+        except Exception:
+            pass
+        mention = f"@{message.from_user.username}" if message.from_user.username else message.from_user.first_name
+        try:
+            await message.delete()
+        except Exception:
+            pass
+        if key not in _spam_warned:
+            _spam_warned.add(key)
+            _spam_tracker[key] = []
+            await bot.send_message(cid, f"⚠️ {mention}, схоже, що ти розсилаєш спам! Якщо це продовжиться, тебе буде заблоковано в чаті на 1 годину.")
+        else:
+            _spam_warned.discard(key)
+            _spam_tracker[key] = []
+            try:
+                until_dt = datetime.now(TIMEZONE) + timedelta(hours=1)
+                await bot.restrict_chat_member(cid, uid, permissions=ChatPermissions(can_send_messages=False), until_date=until_dt)
+                await bot.send_message(cid, f"🚫 {mention} заблоковано в чаті на 1 годину за спам.")
+            except Exception as e:
+                print(f"[MUTE ERR] {e}")
+        return True
+    return False
+
 
 def get_dynamic_pass(offset: int = 0) -> str:
     counter = int(time.time() // 30) + offset
@@ -257,6 +299,9 @@ async def on_poll_ans(ans: PollAnswer):
 
 @dp.message(F.chat.type.in_({"group", "supergroup"}), F.text)
 async def on_msg(message: types.Message):
+    if await check_antispam(message):
+        return
+
     if is_service_mode():
         tl = message.text.lower()
         if "@groq" in tl or "@preo_kids_bot" in tl:

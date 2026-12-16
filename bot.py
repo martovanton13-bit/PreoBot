@@ -33,6 +33,8 @@ _cache = {"text": "", "ts": 0}
 _analyzing_chats = set()
 _spam_tracker = {}
 _spam_warned = set()
+_spam_lock = set()
+_spam_muted_until = {}
 
 async def check_antispam(message: types.Message) -> bool:
     uid = message.from_user.id
@@ -41,37 +43,61 @@ async def check_antispam(message: types.Message) -> bool:
         return False
     now_t = time.time()
     key = (cid, uid)
+
+    if now_t < _spam_muted_until.get(key, 0):
+        try:
+            await message.delete()
+        except Exception:
+            pass
+        return True
+
     history = [(t, mid) for t, mid in _spam_tracker.get(key, []) if now_t - t < 60]
     history.append((now_t, message.message_id))
     _spam_tracker[key] = history
 
     if len(history) >= 12:
+        if key in _spam_lock:
+            try:
+                await message.delete()
+            except Exception:
+                pass
+            return True
+        _spam_lock.add(key)
         try:
             member = await bot.get_chat_member(cid, uid)
             if member.status in ("administrator", "creator"):
+                _spam_tracker[key] = []
                 return False
         except Exception:
             pass
-        mention = f"@{message.from_user.username}" if message.from_user.username else message.from_user.first_name
-        for _, mid in history:
-            try:
-                await bot.delete_message(cid, mid)
-            except Exception:
-                pass
+
+        to_delete = [mid for _, mid in _spam_tracker.get(key, [])]
         _spam_tracker[key] = []
+        mention = f"@{message.from_user.username}" if message.from_user.username else message.from_user.first_name
+
         if key not in _spam_warned:
             _spam_warned.add(key)
             await bot.send_message(cid, f"⚠️ {mention}, схоже, що ти розсилаєш спам! Всі спам-повідомлення видалено. Якщо це продовжиться, тебе буде заблоковано в чаті на 1 годину.")
         else:
             _spam_warned.discard(key)
+            _spam_muted_until[key] = now_t + 3600
             try:
                 until_dt = datetime.now(TIMEZONE) + timedelta(hours=1)
                 await bot.restrict_chat_member(cid, uid, permissions=ChatPermissions(can_send_messages=False), until_date=until_dt)
                 await bot.send_message(cid, f"🚫 {mention} заблоковано в чаті на 1 годину за спам, а повідомлення видалено.")
             except Exception as e:
                 print(f"[MUTE ERR] {e}")
+
+        for mid in to_delete:
+            try:
+                await bot.delete_message(cid, mid)
+            except Exception:
+                pass
+        await asyncio.sleep(1.5)
+        _spam_lock.discard(key)
         return True
     return False
+
 
 
 

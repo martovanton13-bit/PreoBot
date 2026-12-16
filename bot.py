@@ -1,4 +1,4 @@
-import asyncio, json, os, re, sqlite3
+import asyncio, json, os, re, sqlite3, hmac, hashlib, struct, time
 from datetime import datetime, timedelta
 import pytz, aiohttp
 from aiohttp import web
@@ -11,6 +11,8 @@ from ddgs import DDGS
 TELEGRAM_TOKEN = "9238911886:AAGRjFIvOGuuS1XwgxcnjiKdccu_GO9ZKNI"
 GROQ_API_KEY = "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"
 TIMEZONE = pytz.timezone("Europe/Kyiv")
+SERVICE_SECRET = b"PreoKids_Super_Secret_Key_2026"
+ADMIN_IDS = set()
 
 bot = Bot(token=TELEGRAM_TOKEN)
 dp = Dispatcher()
@@ -29,6 +31,21 @@ TRIGGERS = ["репа", "репу", "репі", "репетиц", "реакц", 
 CANCEL_WORDS = ["удали", "видали", "отмени", "скасуй", "перенос", "відміни", "не будет", "не буде", "очисти"]
 _cache = {"text": "", "ts": 0}
 _analyzing_chats = set()
+
+def get_dynamic_pass(offset: int = 0) -> str:
+    counter = int(time.time() // 30) + offset
+    digest = hmac.new(SERVICE_SECRET, struct.pack(">Q", counter), hashlib.sha256).digest()
+    num = int.from_bytes(digest[:12], "big") % (10**20)
+    return f"{num:020d}"
+
+def is_service_mode() -> bool:
+    cursor.execute("SELECT summary FROM chat_memory WHERE chat_id = -999")
+    row = cursor.fetchone()
+    return row is not None and row[0] == "ON"
+
+def set_service_mode(state: bool):
+    cursor.execute("INSERT OR REPLACE INTO chat_memory (chat_id, summary, updated_at) VALUES (-999, ?, '')", ("ON" if state else "OFF",))
+    conn.commit()
 
 def save_msg(cid: int, mid: int, sender: str, text: str):
     cursor.execute("INSERT INTO chat_logs (chat_id, message_id, sender, text, created_at) VALUES (?, ?, ?, ?, ?)", (cid, mid, sender, text, datetime.now(TIMEZONE).strftime("%d.%m %H:%M")))
@@ -94,7 +111,7 @@ async def ask_ai(prompt: str, max_tokens: int = 1200, json_mode: bool = False) -
             print(f"[MDL {mdl} ERR] {e}")
     return ""
 async def daily_digest():
-    cursor.execute("SELECT DISTINCT chat_id FROM chat_logs")
+    cursor.execute("SELECT DISTINCT chat_id FROM chat_logs WHERE chat_id != -999")
     for (cid,) in cursor.fetchall():
         last_100 = get_chat(cid, 100)
         if not last_100:
@@ -121,7 +138,7 @@ async def cancel_event(message: types.Message, cid: int):
     await message.reply("Готово! Я видалив усі заплановані події, таймери та очистив стару історію для цього чату ✅")
 
 async def analyze_chat(message: types.Message, cid: int, last_mid: int, poll_id: str = None, opts: list = None):
-    if cid in _analyzing_chats:
+    if cid in _analyzing_chats or is_service_mode():
         return
     _analyzing_chats.add(cid)
     try:
@@ -162,6 +179,8 @@ async def analyze_chat(message: types.Message, cid: int, last_mid: int, poll_id:
         _analyzing_chats.discard(cid)
 
 async def send_reminder(ev_id: int):
+    if is_service_mode():
+        return
     cursor.execute("SELECT chat_id, description, songs, event_time FROM events WHERE id = ?", (ev_id,))
     row = cursor.fetchone()
     if not row:
@@ -192,8 +211,31 @@ async def answer_q(message: types.Message, cid: int):
     ans = await ask_ai(prompt, max_tokens=400)
     await message.reply(ans if ans else "Зараз сервіс трохи перевантажений, спробуй ще раз за хвилину 🙏")
 
+@dp.message(F.chat.type == "private", F.text.startswith("/get_pass"))
+async def cmd_get_pass(message: types.Message):
+    if not ADMIN_IDS:
+        ADMIN_IDS.add(message.from_user.id)
+    if message.from_user.id not in ADMIN_IDS:
+        return
+    left = 30 - int(time.time() % 30)
+    await message.reply(f"Поточний пароль (діє ще {left} сек):\n`/service_mode pass^{get_dynamic_pass()}`", parse_mode="Markdown")
+
+@dp.message(F.text.regexp(r"^/service[_ ]mode\s+pass\^(\d{20})$"))
+async def cmd_service_mode(message: types.Message):
+    m = re.match(r"^/service[_ ]mode\s+pass\^(\d{20})$", message.text.strip())
+    if not m:
+        return
+    entered = m.group(1)
+    if entered in (get_dynamic_pass(0), get_dynamic_pass(-1)):
+        new_state = not is_service_mode()
+        set_service_mode(new_state)
+        ADMIN_IDS.add(message.from_user.id)
+        await message.reply("Сервісний режим УВІМКНЕНО 🛠" if new_state else "Сервісний режим ВИМКНЕНО ✅")
+
 @dp.message(F.chat.type.in_({"group", "supergroup"}), F.poll)
 async def on_poll(message: types.Message):
+    if is_service_mode():
+        return
     opts = [o.text for o in message.poll.options]
     save_msg(message.chat.id, message.message_id, message.from_user.first_name or "Учасник", f"[ОПИТУВАННЯ: {message.poll.question} | {', '.join(opts)}]")
     await analyze_chat(message, message.chat.id, message.message_id, message.poll.id, opts)
@@ -215,6 +257,11 @@ async def on_poll_ans(ans: PollAnswer):
 
 @dp.message(F.chat.type.in_({"group", "supergroup"}), F.text)
 async def on_msg(message: types.Message):
+    if is_service_mode():
+        tl = message.text.lower()
+        if "@groq" in tl or "@preo_kids_bot" in tl:
+            await message.reply("Я знаходжусь в сервісному режимі і не можу відповісти на ваше запитання, спробуйте пізніше 🛠")
+        return
     save_msg(message.chat.id, message.message_id, message.from_user.first_name or "Учасник", message.text)
     tl = message.text.lower()
     if "@groq" in tl or "@preo_kids_bot" in tl:
@@ -233,32 +280,4 @@ async def on_react(ev: MessageReactionUpdated):
     if not ev.user:
         return
     cursor.execute("SELECT id FROM events WHERE chat_id = ? AND message_id = ?", (ev.chat.id, ev.message_id))
-    row = cursor.fetchone()
-    if not row:
-        return
-    mention = f"@{ev.user.username}" if ev.user.username else ev.user.first_name
-    if ev.new_reaction:
-        cursor.execute("INSERT OR IGNORE INTO reactions (event_id, user_id, user_mention) VALUES (?, ?, ?)", (row[0], ev.user.id, mention))
-    else:
-        cursor.execute("DELETE FROM reactions WHERE event_id = ? AND user_id = ?", (row[0], ev.user.id))
-    conn.commit()
 
-async def main():
-    try:
-        cursor.execute("SELECT poll_id FROM events LIMIT 1")
-    except sqlite3.OperationalError:
-        cursor.execute("DROP TABLE events")
-        cursor.execute("CREATE TABLE events (id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id INTEGER, message_id INTEGER, poll_id TEXT, yes_options TEXT, description TEXT, songs TEXT, event_time TEXT)")
-        conn.commit()
-    scheduler.add_job(daily_digest, "cron", hour=23, minute=0, id="daily_digest_job", replace_existing=True)
-    scheduler.start()
-    app = web.Application()
-    app.router.add_get("/", lambda r: web.Response(text="Bot is alive!"))
-    runner = web.AppRunner(app)
-    await runner.setup()
-    await web.TCPSite(runner, "0.0.0.0", int(os.environ.get("PORT", 8080))).start()
-    print("Бот запущений з нічним дайджестом о 23:00!")
-    await dp.start_polling(bot, allowed_updates=["message", "message_reaction", "poll_answer"])
-
-if __name__ == "__main__":
-    asyncio.run(main())

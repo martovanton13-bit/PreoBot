@@ -183,17 +183,17 @@ async def daily_digest():
         if summary:
             cursor.execute("INSERT OR REPLACE INTO chat_memory (chat_id, summary, updated_at) VALUES (?, ?, ?)", (cid, summary.strip(), datetime.now(TIMEZONE).strftime("%Y-%m-%d %H:%M")))
             conn.commit()
-            async def cancel_event(message: types.Message, cid: int):
-    cursor.execute("SELECT id FROM events WHERE chat_id = ?", (cid,))
-    for (ev_id,) in cursor.fetchall():
-        if scheduler.get_job(f"event_{ev_id}"):
-            scheduler.remove_job(f"event_{ev_id}")
+    async def cancel_event(message: types.Message, cid: int):
+        cursor.execute("SELECT id FROM events WHERE chat_id = ?", (cid,))
+        for (ev_id,) in cursor.fetchall():
+            if scheduler.get_job(f"event_{ev_id}"):
+                scheduler.remove_job(f"event_{ev_id}")
         cursor.execute("DELETE FROM reactions WHERE event_id = ?", (ev_id,))
-    cursor.execute("DELETE FROM events WHERE chat_id = ?", (cid,))
-    cursor.execute("DELETE FROM chat_logs WHERE chat_id = ?", (cid,))
-    cursor.execute("DELETE FROM chat_memory WHERE chat_id = ?", (cid,))
-    conn.commit()
-    await message.reply("Готово! Я видалив усі заплановані події, таймери та очистив стару історію для цього чату ✅")
+        cursor.execute("DELETE FROM events WHERE chat_id = ?", (cid,))
+        cursor.execute("DELETE FROM chat_logs WHERE chat_id = ?", (cid,))
+        cursor.execute("DELETE FROM chat_memory WHERE chat_id = ?", (cid,))
+        conn.commit()
+        await message.reply("Готово! Я видалив усі заплановані події, таймери та очистив стару історію для цього чату ✅")
 
 async def analyze_chat(message: types.Message, cid: int, last_mid: int, poll_id: str = None, opts: list = None):
     if cid in _analyzing_chats or is_service_mode():

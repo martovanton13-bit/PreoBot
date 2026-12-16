@@ -1,3 +1,218 @@
+import asyncio, json, os, re, sqlite3, hmac, hashlib, struct, time, io
+from datetime import datetime, timedelta
+import pytz, aiohttp
+from aiohttp import web
+from aiogram import Bot, Dispatcher, types, F
+from aiogram.types import MessageReactionUpdated, PollAnswer, ChatPermissions
+from apscheduler.schedulers.asyncio import AsyncIOScheduler
+from groq import AsyncGroq
+from ddgs import DDGS
+
+TELEGRAM_TOKEN = "9238911886:AAGRjFIvOGuuS1XwgxcnjiKdccu_GO9ZKNI"
+GROQ_API_KEY = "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"
+TIMEZONE = pytz.timezone("Europe/Kyiv")
+SERVICE_SECRET = b"PreoKids_Super_Secret_Key_2026"
+ADMIN_IDS = set()
+
+bot = Bot(token=TELEGRAM_TOKEN)
+dp = Dispatcher()
+ai_client = AsyncGroq(api_key=GROQ_API_KEY)
+scheduler = AsyncIOScheduler(timezone=TIMEZONE)
+
+conn = sqlite3.connect("events.db")
+cursor = conn.cursor()
+cursor.execute("CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id INTEGER, message_id INTEGER, poll_id TEXT, yes_options TEXT, description TEXT, songs TEXT, event_time TEXT)")
+cursor.execute("CREATE TABLE IF NOT EXISTS reactions (event_id INTEGER, user_id INTEGER, user_mention TEXT, UNIQUE(event_id, user_id))")
+cursor.execute("CREATE TABLE IF NOT EXISTS chat_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id INTEGER, message_id INTEGER, sender TEXT, text TEXT, created_at TEXT)")
+cursor.execute("CREATE TABLE IF NOT EXISTS chat_memory (chat_id INTEGER PRIMARY KEY, summary TEXT, updated_at TEXT)")
+conn.commit()
+
+TRIGGERS = ["репа", "репу", "репі", "репетиц", "реакц", "собираемся", "збираємось", "збираємося", "сбор", "збір", "встреча", "зустріч", "огонек", "вогник", "плюс", "+"]
+CANCEL_WORDS = ["удали", "видали", "отмени", "скасуй", "перенос", "відміни", "не будет", "не буде", "очисти"]
+_cache = {"text": "", "ts": 0}
+_analyzing_chats = set()
+_spam_tracker = {}
+_spam_warned = set()
+_spam_lock = set()
+_spam_muted_until = {}
+
+async def check_antispam(message: types.Message) -> bool:
+    uid = message.from_user.id
+    cid = message.chat.id
+    if uid in ADMIN_IDS:
+        return False
+    now_t = time.time()
+    key = (cid, uid)
+    if now_t < _spam_muted_until.get(key, 0):
+        try:
+            await message.delete()
+        except Exception:
+            pass
+        return True
+    history = [(t, mid) for t, mid in _spam_tracker.get(key, []) if now_t - t < 60]
+    history.append((now_t, message.message_id))
+    _spam_tracker[key] = history
+    if len(history) >= 12:
+        if key in _spam_lock:
+            try:
+                await message.delete()
+            except Exception:
+                pass
+            return True
+        _spam_lock.add(key)
+        try:
+            member = await bot.get_chat_member(cid, uid)
+            if member.status in ("administrator", "creator"):
+                _spam_tracker[key] = []
+                return False
+        except Exception:
+            pass
+        to_delete = [mid for _, mid in _spam_tracker.get(key, [])]
+        _spam_tracker[key] = []
+        mention = f"@{message.from_user.username}" if message.from_user.username else message.from_user.first_name
+        if key not in _spam_warned:
+            _spam_warned.add(key)
+            await bot.send_message(cid, f"⚠️ {mention}, схоже, що ти розсилаєш спам! Всі спам-повідомлення видалено. Якщо це продовжиться, тебе буде заблоковано в чаті на 1 годину.")
+        else:
+            _spam_warned.discard(key)
+            _spam_muted_until[key] = now_t + 3600
+            try:
+                until_dt = datetime.now(TIMEZONE) + timedelta(hours=1)
+                await bot.restrict_chat_member(cid, uid, permissions=ChatPermissions(can_send_messages=False), until_date=until_dt)
+                await bot.send_message(cid, f"🚫 {mention} заблоковано в чаті на 1 годину за спам, а повідомлення видалено.")
+            except Exception as e:
+                print(f"[MUTE ERR] {e}")
+        for mid in to_delete:
+            try:
+                await bot.delete_message(cid, mid)
+            except Exception:
+                pass
+        await asyncio.sleep(1.5)
+        _spam_lock.discard(key)
+        return True
+    return False
+
+def get_dynamic_pass(offset: int = 0) -> str:
+    counter = int(time.time() // 30) + offset
+    digest = hmac.new(SERVICE_SECRET, struct.pack(">Q", counter), hashlib.sha256).digest()
+    num = int.from_bytes(digest[:12], "big") % (10**20)
+    return f"{num:020d}"
+
+def is_service_mode() -> bool:
+    cursor.execute("SELECT summary FROM chat_memory WHERE chat_id = -999")
+    row = cursor.fetchone()
+    return row is not None and row[0] == "ON"
+
+def set_service_mode(state: bool):
+    cursor.execute("INSERT OR REPLACE INTO chat_memory (chat_id, summary, updated_at) VALUES (-999, ?, '')", ("ON" if state else "OFF",))
+    conn.commit()
+
+def save_msg(cid: int, mid: int, sender: str, text: str):
+    cursor.execute("INSERT INTO chat_logs (chat_id, message_id, sender, text, created_at) VALUES (?, ?, ?, ?, ?)", (cid, mid, sender, text, datetime.now(TIMEZONE).strftime("%d.%m %H:%M")))
+    conn.commit()
+
+def get_chat(cid: int, limit: int = 30) -> str:
+    cursor.execute("SELECT message_id, sender, text, created_at FROM chat_logs WHERE chat_id = ? ORDER BY id DESC LIMIT ?", (cid, limit))
+    rows = cursor.fetchall()
+    rows.reverse()
+    return "\n".join([f"[ID:{r[0]} | {r[3]}] {r[1]}: {r[2]}" for r in rows])
+
+def get_memory(cid: int) -> str:
+    cursor.execute("SELECT summary FROM chat_memory WHERE chat_id = ?", (cid,))
+    row = cursor.fetchone()
+    return row[0] if row else "Поки що немає збереженого дайджесту."
+
+async def get_band_info() -> str:
+    now_ts = datetime.now().timestamp()
+    if _cache["text"] and (now_ts - _cache["ts"] < 300):
+        return _cache["text"]
+    base = ""
+    for fn in ("Info.txt", "info.txt"):
+        if os.path.exists(fn):
+            with open(fn, "r", encoding="utf-8") as f:
+                base = f.read().strip()
+            break
+    if not base:
+        return "Файл Info.txt не знайдено."
+    docs = []
+    for doc_id in set(re.findall(r"document/d/([a-zA-Z0-9_-]+)", base)):
+        url = "".join(["https://", "docs.", "google.", "com/document/d/", doc_id, "/export?format=txt"])
+        try:
+            async with aiohttp.ClientSession() as s:
+                async with s.get(url, timeout=5) as r:
+                    if r.status == 200:
+                        docs.append(f"--- GOOGLE DOC ---\n{(await r.text()).strip()}")
+        except Exception:
+            pass
+    res = (base + ("\n\n" + "\n\n".join(docs) if docs else ""))[:4500]
+    _cache["text"] = res
+    _cache["ts"] = now_ts
+    return res
+
+def search_web(q: str) -> str:
+    try:
+        with DDGS() as d:
+            return "\n".join([f"- {r.get('title')}: {r.get('body')}" for r in d.text(q, max_results=3)]) or ""
+    except Exception:
+        return ""
+
+async def ask_ai(prompt: str, max_tokens: int = 1200, json_mode: bool = False) -> str:
+    models = ("openai/gpt-oss-120b", "llama-3.3-70b-versatile")
+    for mdl in models:
+        try:
+            resp = await ai_client.chat.completions.create(model=mdl, messages=[{"role": "user", "content": prompt}], temperature=0.3, max_tokens=max_tokens)
+            txt = resp.choices[0].message.content or ""
+            if json_mode:
+                s, e = txt.find("{"), txt.rfind("}")
+                if s != -1 and e != -1:
+                    return txt[s:e+1]
+            return txt
+        except Exception as e:
+            print(f"[MDL {mdl} ERR] {e}")
+    return ""
+
+async def daily_digest():
+    cursor.execute("SELECT DISTINCT chat_id FROM chat_logs WHERE chat_id != -999")
+    for (cid,) in cursor.fetchall():
+        last_100 = get_chat(cid, 100)
+        if not last_100:
+            continue
+        old_mem = get_memory(cid)
+        prompt = f"""Ти помічник гурту PreoKids. Онови коротку пам'ять про важливі події чату.
+Попередня пам'ять:\n{old_mem}\nОстанні 100 повідомлень чату:\n{last_100}
+Завдання: Зроби стислу вижимку (до 10 пунктів) українською мовою: про що домовились учасники, які пісні обговорювали, хто що приносить, чи були зміни планів чи важливі деталі. Без води!"""
+        summary = await ask_ai(prompt, max_tokens=600)
+        if summary:
+            cursor.execute("INSERT OR REPLACE INTO chat_memory (chat_id, summary, updated_at) VALUES (?, ?, ?)", (cid, summary.strip(), datetime.now(TIMEZONE).strftime("%Y-%m-%d %H:%M")))
+            conn.commit()
+
+async def cancel_event(message: types.Message, cid: int):
+    cursor.execute("SELECT id FROM events WHERE chat_id = ?", (cid,))
+    for (ev_id,) in cursor.fetchall():
+        if scheduler.get_job(f"event_{ev_id}"):
+            scheduler.remove_job(f"event_{ev_id}")
+        cursor.execute("DELETE FROM reactions WHERE event_id = ?", (ev_id,))
+    cursor.execute("DELETE FROM events WHERE chat_id = ?", (cid,))
+    cursor.execute("DELETE FROM chat_logs WHERE chat_id = ?", (cid,))
+    cursor.execute("DELETE FROM chat_memory WHERE chat_id = ?", (cid,))
+    conn.commit()
+    await message.reply("Готово! Я видалив усі заплановані події, таймери та очистив стару історію для цього чату ✅")
+
+async def analyze_chat(message: types.Message, cid: int, last_mid: int, poll_id: str = None, opts: list = None):
+    if cid in _analyzing_chats or is_service_mode():
+        return
+    _analyzing_chats.add(cid)
+    try:
+        recent_chat = get_chat(cid, 15)
+        if not recent_chat:
+            return
+        now = datetime.now(TIMEZONE)
+        cursor.execute("SELECT event_time, description FROM events WHERE chat_id = ?", (cid,))
+        ex = ", ".join([f"{e[1]} ({e[0]})" for e in cursor.fetchall()]) or "немає"
+        p_hint = f"\nОпитування: {[(i, o) for i, o in enumerate(opts)]}. Вкажи yes_options — індекси згоди (напр. [0])." if poll_id and opts else ""
+        prompt = f"""Зараз: {now.strftime('%Y-%m-%d %H:%M (%A)')} (рік {now.year}). Вже заплановані: {ex}.
+Останні повідомлення (найважливіше — [ID:{last_mid}]):\n{recent_chat}
+
     if entered in (get_dynamic_pass(0), get_dynamic_pass(-1)):
         new_state = not is_service_mode()
         set_service_mode(new_state)
@@ -112,3 +327,5 @@ async def main():
 
 if __name__ == "__main__":
     asyncio.run(main())
+
+    

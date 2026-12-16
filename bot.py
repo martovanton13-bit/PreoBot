@@ -41,11 +41,11 @@ async def check_antispam(message: types.Message) -> bool:
         return False
     now_t = time.time()
     key = (cid, uid)
-    history = [t for t in _spam_tracker.get(key, []) if now_t - t < 60]
-    history.append(now_t)
+    history = [(t, mid) for t, mid in _spam_tracker.get(key, []) if now_t - t < 60]
+    history.append((now_t, message.message_id))
     _spam_tracker[key] = history
 
-    if len(history) > 12:
+    if len(history) >= 12:
         try:
             member = await bot.get_chat_member(cid, uid)
             if member.status in ("administrator", "creator"):
@@ -53,25 +53,26 @@ async def check_antispam(message: types.Message) -> bool:
         except Exception:
             pass
         mention = f"@{message.from_user.username}" if message.from_user.username else message.from_user.first_name
-        try:
-            await message.delete()
-        except Exception:
-            pass
+        for _, mid in history:
+            try:
+                await bot.delete_message(cid, mid)
+            except Exception:
+                pass
+        _spam_tracker[key] = []
         if key not in _spam_warned:
             _spam_warned.add(key)
-            _spam_tracker[key] = []
-            await bot.send_message(cid, f"⚠️ {mention}, схоже, що ти розсилаєш спам! Якщо це продовжиться, тебе буде заблоковано в чаті на 1 годину.")
+            await bot.send_message(cid, f"⚠️ {mention}, схоже, що ти розсилаєш спам! Всі спам-повідомлення видалено. Якщо це продовжиться, тебе буде заблоковано в чаті на 1 годину.")
         else:
             _spam_warned.discard(key)
-            _spam_tracker[key] = []
             try:
                 until_dt = datetime.now(TIMEZONE) + timedelta(hours=1)
                 await bot.restrict_chat_member(cid, uid, permissions=ChatPermissions(can_send_messages=False), until_date=until_dt)
-                await bot.send_message(cid, f"🚫 {mention} заблоковано в чаті на 1 годину за спам.")
+                await bot.send_message(cid, f"🚫 {mention} заблоковано в чаті на 1 годину за спам, а повідомлення видалено.")
             except Exception as e:
                 print(f"[MUTE ERR] {e}")
         return True
     return False
+
 
 
 def get_dynamic_pass(offset: int = 0) -> str:

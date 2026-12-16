@@ -299,7 +299,8 @@ async def cmd_watch_pass(message: types.Message):
     uid = message.from_user.id
     async def send_tick():
         try:
-            await bot.send_message(uid, f"Новий пароль (на 30 сек):\n`/service_mode pass^{get_dynamic_pass()}`", parse_mode="Markdown")
+                        await bot.send_message(uid, f"Новий пароль (на 30 сек):\n/service_mode pass^{get_dynamic_pass()}")
+
         except Exception:
             pass
     await send_tick()

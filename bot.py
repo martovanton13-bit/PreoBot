@@ -251,7 +251,7 @@ async def main():
         cursor.execute("CREATE TABLE events (id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id INTEGER, message_id INTEGER, poll_id TEXT, yes_options TEXT, description TEXT, songs TEXT, event_time TEXT)")
         conn.commit()
     scheduler.add_job(daily_digest, "cron", hour=23, minute=0, id="daily_digest_job", replace_existing=True)
-       scheduler.start()
+    scheduler.start()
     app = web.Application()
     app.router.add_get("/", lambda r: web.Response(text="Bot is alive!"))
     runner = web.AppRunner(app)

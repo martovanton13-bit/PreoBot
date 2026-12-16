@@ -373,7 +373,7 @@ async def on_msg(message: types.Message):
         return
     save_msg(message.chat.id, message.message_id, message.from_user.first_name or "Учасник", message.text)
     tl = message.text.lower()
-        if "@groq" in tl or "@preo_kids_bot" in tl:
+    if "@groq" in tl or "@preo_kids_bot" in tl:
         if any(w in tl for w in CANCEL_WORDS):
             await cancel_event(message, message.chat.id)
         elif "дайджест" in tl or "запам'ятай" in tl:

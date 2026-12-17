@@ -31,10 +31,8 @@ TRIGGERS = ["репа", "репу", "репі", "репетиц", "реакц", 
 CANCEL_WORDS = ["удали", "видали", "отмени", "скасуй", "перенос", "відміни", "не будет", "не буде", "очисти"]
 _cache, _analyzing = {"text": "", "ts": 0}, set()
 _spam_hist, _spam_warn, _spam_lock, _spam_mute = {}, set(), set(), {}
-
 async def check_antispam(m: types.Message) -> bool:
     uid, cid, now_t = m.from_user.id, m.chat.id, time.time()
-    if uid in ADMIN_IDS: return False
     key = (cid, uid)
     if now_t < _spam_mute.get(key, 0):
         try: await m.delete()
@@ -48,12 +46,6 @@ async def check_antispam(m: types.Message) -> bool:
         except Exception: pass
         return True
     _spam_lock.add(key)
-    try:
-        mem = await bot.get_chat_member(cid, uid)
-        if mem.status in ("administrator", "creator"):
-            _spam_hist[key] = []
-            return False
-    except Exception: pass
     to_del = [mid for _, mid in _spam_hist.get(key, [])]
     _spam_hist[key] = []
     mention = f"@{m.from_user.username}" if m.from_user.username else m.from_user.first_name

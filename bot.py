@@ -3,7 +3,7 @@ from datetime import datetime, timedelta
 import pytz, aiohttp
 from aiohttp import web
 from aiogram import Bot, Dispatcher, types, F
-from aiogram.types import MessageReactionUpdated, PollAnswer, ChatPermissions
+from aiogram.types import MessageReactionUpdated, PollAnswer, ChatPermissions, BufferedInputFile
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from groq import AsyncGroq
 import edge_tts

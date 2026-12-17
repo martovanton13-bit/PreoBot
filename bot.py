@@ -165,4 +165,114 @@ async def priv_pass(m: types.Message):
     if m.text.startswith("/stop_pass"):
         if scheduler.get_job(f"pw_{uid}"): scheduler.remove_job(f"pw_{uid}")
         return await m.reply("Автонадсилання паролів зупинено ✅")
-    async def tick():
+        async def tick():
+        try: await bot.send_message(uid, f"Пароль (30 сек):\n/service_mode pass^{get_pass()}")
+        except Exception: pass
+    await tick()
+    if m.text.startswith("/watch_pass"): scheduler.add_job(tick, "interval", seconds=30, id=f"pw_{uid}", replace_existing=True)
+
+@dp.message(F.text.regexp(r"^/service[_ ]mode\s+pass\^(\d{20})$"))
+async def srv_toggle(m: types.Message):
+    entered = re.match(r"^/service[_ ]mode\s+pass\^(\d{20})$", m.text.strip()).group(1)
+    if entered in (get_pass(0), get_pass(-1)):
+        st = not is_srv()
+        cursor.execute("INSERT OR REPLACE INTO chat_memory VALUES (-999, ?, '')", ("ON" if st else "OFF",))
+        conn.commit()
+        ADMIN_IDS.add(m.from_user.id)
+        await m.reply("Сервісний режим УВІМКНЕНО 🛠" if st else "Сервісний режим ВИМКНЕНО ✅")
+
+@dp.message(F.chat.type.in_({"group", "supergroup"}), F.poll)
+async def on_poll(m: types.Message):
+    if is_srv(): return
+    opts = [o.text for o in m.poll.options]
+    save_msg(m.chat.id, m.message_id, m.from_user.first_name or "Учасник", f"[ОПИТУВАННЯ: {m.poll.question} | {', '.join(opts)}]")
+    await analyze_chat(m, m.chat.id, m.message_id, m.poll.id, opts)
+
+@dp.poll_answer()
+async def on_poll_ans(a: PollAnswer):
+    if not a.user: return
+    r = cursor.execute("SELECT id, yes_options FROM events WHERE poll_id = ?", (a.poll_id,)).fetchone()
+    if not r: return
+    mention = f"@{a.user.username}" if a.user.username else a.user.first_name
+    if any(o in json.loads(r[1] or "[0]") for o in a.option_ids): cursor.execute("INSERT OR IGNORE INTO reactions VALUES (?, ?, ?)", (r[0], a.user.id, mention))
+    else: cursor.execute("DELETE FROM reactions WHERE event_id = ? AND user_id = ?", (r[0], a.user.id))
+    conn.commit()
+
+@dp.message(F.chat.type.in_({"group", "supergroup"}), F.voice)
+async def on_voice(m: types.Message):
+    if not m.from_user or m.from_user.is_bot or await check_antispam(m) or is_srv(): return
+    try:
+        fi = await bot.get_file(m.voice.file_id)
+        buf = io.BytesIO()
+        await bot.download_file(fi.file_path, destination=buf)
+        buf.seek(0); buf.name = "voice.ogg"
+        tr = await ai_client.audio.transcriptions.create(file=buf, model="whisper-large-v3-turbo", response_format="text")
+        txt = (tr if isinstance(tr, str) else getattr(tr, "text", "")).strip()
+        if txt:
+            save_msg(m.chat.id, m.message_id, m.from_user.first_name or "Учасник", f"[Голосове]: {txt}")
+            await m.reply(f"🎙 Розшифровка: {txt}")
+            if any(w in txt.lower() for w in TRIGGERS): await analyze_chat(m, m.chat.id, m.message_id)
+    except Exception as e: print(f"[VOICE ERR] {e}")
+
+@dp.message(F.chat.type.in_({"group", "supergroup"}), F.text)
+async def on_msg(m: types.Message):
+    if not m.from_user or m.from_user.is_bot or await check_antispam(m): return
+    tl = m.text.lower()
+    if is_srv():
+        if "@groq" in tl or "@preo_kids_bot" in tl: await m.reply("Я знаходжусь в сервісному режимі і не можу відповісти на ваше запитання, спробуйте пізніше 🛠")
+        return
+    save_msg(m.chat.id, m.message_id, m.from_user.first_name or "Учасник", m.text)
+    if "@groq" in tl or "@preo_kids_bot" in tl:
+        await bot.send_chat_action(m.chat.id, "typing")
+        if any(w in tl for w in CANCEL_WORDS):
+            for (eid,) in cursor.execute("SELECT id FROM events WHERE chat_id = ?", (m.chat.id,)).fetchall():
+                if scheduler.get_job(f"event_{eid}"): scheduler.remove_job(f"event_{eid}")
+                cursor.execute("DELETE FROM reactions WHERE event_id = ?", (eid,))
+            cursor.execute("DELETE FROM events WHERE chat_id = ?", (m.chat.id,))
+            cursor.execute("DELETE FROM chat_logs WHERE chat_id = ?", (m.chat.id,))
+            cursor.execute("DELETE FROM chat_memory WHERE chat_id = ?", (m.chat.id,))
+            conn.commit()
+            await m.reply("Готово! Видалив усі події, таймери та очистив історію ✅")
+        elif "дайджест" in tl or "запам'ятай" in tl:
+            await daily_digest()
+            await m.reply(f"Оновив пам'ять:\n\n{get_mem(m.chat.id)}")
+        elif any(w in tl for w in ["сет-лист", "сетлист", "сет лист", "порядок пісень", "порядок песен", "3 пісні", "три пісні"]):
+            ans = await ask_ai(f"База та пісні:\n{await get_band(True)}\nЧат:\n{get_chat(m.chat.id, 20)}\nЗапит: \"{m.text}\".\nСклади порядок із РІВНО 3 ПІСЕНЬ (ні більше ні менше 3!) ВИКЛЮЧНО з нашого списку пісень українською мовою (1 — старт, 2 — середина, 3 — фінал) і коротко поясни вибір.", 600)
+            await m.reply(ans or "Спробуй ще раз 🙏")
+        else:
+            q = m.text.replace("@Groq", "").replace("@groq", "").replace("@Preo_kids_bot", "").strip()
+            web_d = await asyncio.get_running_loop().run_in_executor(None, lambda: "\n".join([f"- {r.get('title')}: {r.get('body')}" for r in DDGS().text(q, max_results=3)])) if any(w in q.lower() for w in ["погода", "новини", "курс", "акорди", "аккорды", "bpm", "темп", "відео", "кліп", "зараз", "сьогодні"]) else ""
+            ans = await ask_ai(f"База:\n{await get_band()}\nДайджест:\n{get_mem(m.chat.id)}\nЧат:\n{get_chat(m.chat.id, 30)}\nІнтернет:\n{web_d}\nПитання від {m.from_user.first_name}: \"{q}\".\nВідповідай ВИКЛЮЧНО українською, ДУЖЕ СТИСЛО (2-4 речення, без води)!", 400)
+            await m.reply(ans or "Сервіс перевантажений, спробуй за хвилину 🙏")
+    elif any(w in tl for w in TRIGGERS):
+        await analyze_chat(m, m.chat.id, m.message_id)
+
+@dp.message_reaction()
+async def on_react(ev: MessageReactionUpdated):
+    if not ev.user: return
+    r = cursor.execute("SELECT id FROM events WHERE chat_id = ? AND message_id = ?", (ev.chat.id, ev.message_id)).fetchone()
+    if not r: return
+    mention = f"@{ev.user.username}" if ev.user.username else ev.user.first_name
+    if ev.new_reaction: cursor.execute("INSERT OR IGNORE INTO reactions VALUES (?, ?, ?)", (r[0], ev.user.id, mention))
+    else: cursor.execute("DELETE FROM reactions WHERE event_id = ? AND user_id = ?", (r[0], ev.user.id))
+    conn.commit()
+
+async def main():
+    try: cursor.execute("SELECT poll_id FROM events LIMIT 1")
+    except sqlite3.OperationalError:
+        cursor.execute("DROP TABLE events")
+        cursor.execute("CREATE TABLE events (id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id INTEGER, message_id INTEGER, poll_id TEXT, yes_options TEXT, description TEXT, songs TEXT, event_time TEXT)")
+        conn.commit()
+    scheduler.add_job(daily_digest, "cron", hour=23, minute=0, id="daily_digest_job", replace_existing=True)
+    scheduler.start()
+    app = web.Application()
+    app.router.add_get("/", lambda r: web.Response(text="Bot is alive!"))
+    runner = web.AppRunner(app)
+    await runner.setup()
+    await web.TCPSite(runner, "0.0.0.0", int(os.environ.get("PORT", 8080))).start()
+    print("Бот запущений з усіма функціями!")
+    await dp.start_polling(bot, allowed_updates=["message", "message_reaction", "poll_answer"])
+
+if __name__ == "__main__":
+    asyncio.run(main())
+

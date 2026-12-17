@@ -6,7 +6,8 @@ from aiogram import Bot, Dispatcher, types, F
 from aiogram.types import MessageReactionUpdated, PollAnswer, ChatPermissions
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from groq import AsyncGroq
-from ddgs import DDGS
+import edge_tts
+
 
 TELEGRAM_TOKEN = "9238911886:AAGRjFIvOGuuS1XwgxcnjiKdccu_GO9ZKNI"
 GROQ_API_KEY = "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"

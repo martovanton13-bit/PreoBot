@@ -3,4 +3,5 @@ groq
 apscheduler
 pytz
 aiohttp
-ddgs
+edge-tts
+

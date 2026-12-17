@@ -25,7 +25,7 @@ def ai_autofix(path: str, lineno: int, err_info: str) -> bool:
         chunk = "".join(lines[start_i:end_i])
         client = Groq(api_key=GROQ_API_KEY)
         prompt = f"Виправ ТІЛЬКИ відступи (пробіли) та синтаксис у фрагменті Python ({err_info}). Збережи базовий рівень відступів фрагмента. Поверни ТІЛЬКИ виправлений код без ```:\n{chunk}"
-        resp = client.chat.completions.create(model="llama-3.3-70b-versatile", messages=[{"role": "user", "content": prompt}], temperature=0.1, max_tokens=2500)
+        resp = client.chat.completions.create(model="openai/gpt-oss-120b", messages=[{"role": "user", "content": prompt}], temperature=0.1, max_tokens=2500)
         fixed = (resp.choices[0].message.content or "").strip()
         for p in ("```python", "```"):
             if fixed.startswith(p):

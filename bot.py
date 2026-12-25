@@ -395,7 +395,8 @@ async def main():
     await runner.setup()
     await web.TCPSite(runner, "0.0.0.0", int(os.environ.get("PORT", 8080))).start()
     print("Бот запущений!")
-    await dp.start_polling(bot, allowed_updates=["message", "message_reaction", "poll_answer"])
+    await dp.start_polling(bot, allowed_updates=["message", "message_reaction", "callback_query", "poll_answer"])
+
 
 if __name__ == "__main__":
     asyncio.run(main())

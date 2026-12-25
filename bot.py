@@ -242,8 +242,69 @@ async def on_poll_ans(a: PollAnswer):
         cursor.execute("INSERT OR IGNORE INTO reactions VALUES (?, ?, ?)", (r[0], a.user.id, mention))
     else:
         cursor.execute("DELETE FROM reactions WHERE event_id = ? AND user_id = ?", (r[0], a.user.id))
-    conn.commit()
+    conn.commit()@dp.message(lambda m: m.text and m.text.lower().startswith("/an"))
+async def cmd_announce_repa(m: types.Message):
+    if m.from_user.id not in ADMIN_IDS and ADMIN_IDS:
+        return
 
+    raw_text = m.text[3:].strip()
+    if not raw_text:
+        return await m.reply("Вкажи день і час, наприклад: `/an субота 18:00`", parse_mode="Markdown")
+
+    # Пытаемся удалить сообщение с командой /an, чтобы не засорять чат
+    try:
+        await m.delete()
+    except Exception:
+        pass
+
+    tz = ZoneInfo("Europe/Kyiv")
+    now = datetime.now(tz)
+
+    # Просим AI точно определить дату и время репетиции в формате YYYY-MM-DD HH:MM
+    dt_str = await ask_ai(
+        f"Зараз: {now.strftime('%Y-%m-%d %H:%M')} (день тижня: {now.strftime('%A')}). "
+        f"Користувач написав: '{raw_text}'. "
+        f"Визнач точну дату та час репетиції і поверни ТІЛЬКИ рядок у форматі YYYY-MM-DD HH:MM без жодних інших слів.",
+        50
+    )
+
+    try:
+        repa_dt = datetime.strptime(dt_str.strip(), "%Y-%m-%d %H:%M").replace(tzinfo=tz)
+    except Exception:
+        return await bot.send_message(m.chat.id, f"Не зміг розпізнати дату з «{raw_text}». Спробуй так: `/an субота 18:00`", parse_mode="Markdown")
+
+    remind_dt = repa_dt - timedelta(hours=5)
+    pretty_time = repa_dt.strftime("%d.%m о %H:%M")
+
+    # 1. Сразу отправляем объявление в чат
+    ann_msg = await bot.send_message(
+        m.chat.id,
+        f"🎸 **Запланована репетиція ({raw_text} / {pretty_time})!**\n\nХто зможе бути — **ставте реакцію** на це повідомлення 👇",
+        parse_mode="Markdown"
+    )
+
+    # Сохраняем в базу, чтобы сработал учет реакций и история
+    save_msg(m.chat.id, ann_msg.message_id, "Preo_bot", f"Запланована репетиція {pretty_time}")
+
+    # 2. Функция напоминания за 5 часов
+    async def send_5h_reminder():
+        # Проверяем, кто поставил реакции на объявление (если таблица reactions используется)
+        try:
+            rows = cursor.execute("SELECT user_name FROM reactions WHERE message_id = ?", (ann_msg.message_id,)).fetchall()
+            who = ", ".join(set(r[0] for r in rows)) if rows else ""
+            who_txt = f"\nВідмітились: {who}" if who else ""
+        except Exception:
+            who_txt = ""
+
+        await bot.send_message(
+            m.chat.id,
+            f"⏰ **Нагадування!** Через 5 годин ({repa_dt.strftime('%H:%M')}) у нас репетиція! Не запізнюйтесь 🎶{who_txt}",
+            parse_mode="Markdown"
+        )
+
+    # Ставим задачу в планировщик, если до репетиции больше 5 часов
+    if remind_dt > now:
+        scheduler.add_job(send_5h_reminder, "date", run_date=remind_dt, id=f"repa_5h_{ann_msg.message_id}", replace_existing=True)
 @dp.message(F.chat.type.in_({"group", "supergroup"}), F.text)
 async def on_msg(m: types.Message):
     if not m.from_user or m.from_user.is_bot or await check_antispam(m):

@@ -115,9 +115,8 @@ async def get_band(full: bool = False) -> str:
     if not full:
         _cache["text"], _cache["ts"] = res[:5000], time.time()
     return res[:9500] if full else res[:5000]
-
 async def ask_ai(prompt: str, max_t: int = 1200, j_mode: bool = False) -> str:
-    for mdl in ("openai/gpt-oss-120b", "llama-3.3-70b-versatile"):
+    for mdl in ("llama-3.1-8b-instant", "qwen/qwen3-32b", "openai/gpt-oss-120b"):
         try:
             r = await ai_client.chat.completions.create(model=mdl, messages=[{"role": "user", "content": prompt}], temperature=0.3, max_tokens=max_t)
             txt = r.choices[0].message.content or ""

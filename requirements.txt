@@ -4,4 +4,5 @@ apscheduler
 pytz
 aiohttp
 edge-tts
+ddgs
 

@@ -119,7 +119,7 @@ async def ask_ai(prompt: str, max_t: int = 1200, j_mode: bool = False) -> str:
     if POLLINATIONS_API_KEY and "sk_" in POLLINATIONS_API_KEY:
         try:
             async with aiohttp.ClientSession() as s:
-                async with s.post("https://pollinations.ai", headers={"Authorization": f"Bearer {POLLINATIONS_API_KEY}", "Content-Type": "application/json", "Accept": "application/json"}, json={"model": "openai-fast", "messages": [{"role": "user", "content": prompt}]}, timeout=25) as r:
+                async with s.post("https://" + "gen.pollinations.ai/v1/chat/completions", headers={"Authorization": f"Bearer {POLLINATIONS_API_KEY}", "Content-Type": "application/json"}, json={"model": "openai", "messages": [{"role": "user", "content": prompt}]}, timeout=25) as r:
                     if r.status == 200:
                         data = await r.json()
                         txt = data["choices"][0]["message"]["content"] or ""

@@ -242,10 +242,11 @@ async def on_poll_ans(a: PollAnswer):
         cursor.execute("INSERT OR IGNORE INTO reactions VALUES (?, ?, ?)", (r[0], a.user.id, mention))
     else:
         cursor.execute("DELETE FROM reactions WHERE event_id = ? AND user_id = ?", (r[0], a.user.id))
-    conn.commit()@dp.message(lambda m: m.text and m.text.lower().startswith("/an"))
+       conn.commit()
+
+@dp.message(lambda m: m.text and m.text.lower().startswith("/an"))
 async def cmd_announce_repa(m: types.Message):
-    if m.from_user.id not in ADMIN_IDS and ADMIN_IDS:
-        return
+
 
     raw_text = m.text[3:].strip()
     if not raw_text:

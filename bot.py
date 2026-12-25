@@ -369,6 +369,15 @@ async def on_msg(m: types.Message):
         await analyze_chat(m, m.chat.id, m.message_id)
 @dp.message_reaction()
 async def on_react(ev: MessageReactionUpdated):
+    if ev.message_id in ANNOUNCE_REACTIONS:
+        uid = ev.user.id if ev.user else (ev.actor_chat.id if ev.actor_chat else 0)
+        tag = (f"@{ev.user.username}" if ev.user.username else ev.user.first_name) if ev.user else (ev.actor_chat.title if ev.actor_chat else "Учасник")
+        if ev.new_reaction:
+            ANNOUNCE_REACTIONS[ev.message_id][uid] = tag
+        else:
+            ANNOUNCE_REACTIONS[ev.message_id].pop(uid, None)
+        return
+
     if not ev.user:
         return
     r = cursor.execute("SELECT id FROM events WHERE chat_id = ? AND message_id = ?", (ev.chat.id, ev.message_id)).fetchone()

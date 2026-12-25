@@ -115,12 +115,12 @@ async def get_band(full: bool = False) -> str:
     if not full:
         _cache["text"], _cache["ts"] = res[:5000], time.time()
     return res[:9500] if full else res[:5000]
-
 async def ask_ai(prompt: str, max_t: int = 1200, j_mode: bool = False) -> str:
-        if POLLINATIONS_API_KEY and "sk_" in POLLINATIONS_API_KEY:
+    if POLLINATIONS_API_KEY and "sk_" in POLLINATIONS_API_KEY:
         try:
             async with aiohttp.ClientSession() as s:
                 async with s.post("https://pollinations.ai", headers={"Authorization": f"Bearer {POLLINATIONS_API_KEY}", "Content-Type": "application/json", "Accept": "application/json"}, json={"model": "openai-fast", "messages": [{"role": "user", "content": prompt}]}, timeout=25) as r:
+                    if r.status == 200:
                         data = await r.json()
                         txt = data["choices"][0]["message"]["content"] or ""
                         if txt:
@@ -137,7 +137,6 @@ async def ask_ai(prompt: str, max_t: int = 1200, j_mode: bool = False) -> str:
         except Exception as e:
             print(f"[GROQ {mdl} ERR] {e}")
     return ""
-
 async def daily_digest():
     for (cid,) in cursor.execute("SELECT DISTINCT chat_id FROM chat_logs WHERE chat_id != -999").fetchall():
         c = get_chat(cid, 100)

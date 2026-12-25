@@ -244,6 +244,8 @@ async def on_poll_ans(a: PollAnswer):
     else:
         cursor.execute("DELETE FROM reactions WHERE event_id = ? AND user_id = ?", (r[0], a.user.id))
     conn.commit()
+ANNOUNCE_REACTIONS = {}
+
 @dp.message(lambda m: m.text and m.text.lower().startswith("/an"))
 async def cmd_announce_repa(m: types.Message):
     raw_text = m.text[3:].strip()
@@ -259,7 +261,6 @@ async def cmd_announce_repa(m: types.Message):
         tz = ZoneInfo("Europe/Kyiv")
         now = datetime.now(tz)
 
-        # Ищем время формата HH:MM в тексте
         time_match = re.search(r"(\d{1,2})[:.](\d{2})", raw_text)
         if not time_match:
             return await bot.send_message(m.chat.id, f"Не побачив час у «{raw_text}». Напиши, наприклад: `/an субота 18:00`", parse_mode="Markdown")
@@ -303,17 +304,22 @@ async def cmd_announce_repa(m: types.Message):
             parse_mode="Markdown"
         )
 
+        # Создаем список отметившихся для этого объявления
+        ANNOUNCE_REACTIONS[ann_msg.message_id] = {}
+
         async def send_5h_reminder():
-            try:
-                rows = cursor.execute("SELECT user_name FROM reactions WHERE message_id = ?", (ann_msg.message_id,)).fetchall()
-                who = ", ".join(set(r[0] for r in rows)) if rows else ""
-                who_txt = f"\nВідмітились: {who}" if who else ""
-            except Exception:
-                who_txt = ""
+            users_dict = ANNOUNCE_REACTIONS.get(ann_msg.message_id, {})
+            if users_dict:
+                mentions = ", ".join(users_dict.values())
+                who_block = f"\n\n👥 **Відмітились:** {mentions}\nОчікуємо вас на репетиції! 🔥"
+            else:
+                who_block = "\n\nПоки ніхто не поставив реакцію — відпишіться в чаті, хто буде! 👀"
 
             await bot.send_message(
                 m.chat.id,
-                f"⏰ **Нагадування!** Через 5 годин ({repa_dt.strftime('%H:%M')}) у нас репетиція! Не запізнюйтесь 🎶{who_txt}",
+                f"⏰ **Нагадування про репетицію!**\n"
+                f"Вже за **5 годин** (о **{repa_dt.strftime('%H:%M')}**) збираємось на репу! 🎶\n"
+                f"Не забудьте інструменти, кабелі та гарний настрій — не запізнюйтесь!{who_block}",
                 parse_mode="Markdown"
             )
 

@@ -266,20 +266,21 @@ async def on_msg(m: types.Message):
             cursor.execute("DELETE FROM chat_memory WHERE chat_id = ?", (m.chat.id,))
             conn.commit()
             await m.reply("Готово! Видалив усі події, таймери та очистив історію ✅")
-           elif "дайджест" in tl or "запам'ятай" in tl:
-        target_cid = MAIN_CHAT_ID or m.chat.id
-        await daily_digest()
-        await m.reply(f"Оновив пам'ять:\n\n{get_mem(target_cid)}")
-    elif any(w in tl for w in ["сет-лист", "сетлист", "сетліст", "сет-ліст", "сет лист", "сет ліст", "порядок пісень", "порядок песен", "3 пісні", "три пісні"]):
-        band_txt = await get_band(True)
-        ans = await ask_ai(f"Ось база та список пісень гурту Preokids:\n---\n{band_txt}\n---\nЗапит: \"{m.text}\"\nСклади порядок із РІВНО 3 ПІСЕНЬ (не більше 3!) ВИКЛЮЧНО з нашого списку пісень вище українською мовою. Додай короткий коментар по енергетиці/переходах.", 800)
-        await m.reply(ans or "Спробуй ще раз 🙏")
-    else:
-        target_cid = MAIN_CHAT_ID or m.chat.id
-        q = m.text.replace("@groo", "").replace("@groq", "").replace("@Preo_kids_bot", "").strip()
-        web_d = await asyncio.get_running_loop().run_in_executor(None, lambda: "\n".join([f"- {r.get('title')}: {r.get('body')}" for r in DDGS().text(q, max_results=3)])) if any(w in q.lower() for w in ["новини", "погода", "курс", "хто такий", "що таке", "знайди", "загугли", "коли вийде"]) else ""
-        ans = await ask_ai(f"База:\n{await get_band()}\nДайджест:\n{get_mem(target_cid)}\nЧат:\n{get_chat(target_cid, 30)}\nІнтернет:\n{web_d}\nПитання від {m.from_user.first_name}: \"{q}\"\nВідповідай ВИКЛЮЧНО українською мовою, лаконічно і по суті, як учасник гурту.", 800)
-        await m.reply(ans or "Сервіс перевантажений, спробуй за хвилинку 🙏")
+        elif "дайджест" in tl or "запам'ятай" in tl:
+                        target_cid = MAIN_CHAT_ID or m.chat.id
+                        await daily_digest()
+                        await m.reply(f"Оновив пам'ять:\n\n{get_mem(target_cid)}")
+                elif any(w in tl for w in ["сет-лист", "сетлист", "сетліст", "сет-ліст", "сет лист", "сет ліст", "порядок пісень", "порядок песен", "3 пісні", "три пісні"]):
+                        band_txt = await get_band(True)
+                        ans = await ask_ai(f"Ось база та список пісень гурту Preokids:\n---\n{band_txt}\n---\nЗапит: \"{m.text}\"\nСклади порядок із РІВНО 3 ПІСЕНЬ (не більше 3!) ВИКЛЮЧНО з нашого списку пісень вище українською мовою. Додай короткий коментар по енергетиці/переходах.", 800)
+                        await m.reply(ans or "Спробуй ще раз 🙏")
+                else:
+                        target_cid = MAIN_CHAT_ID or m.chat.id
+                        q = m.text.replace("@groo", "").replace("@groq", "").replace("@Preo_kids_bot", "").strip()
+                        web_d = await asyncio.get_running_loop().run_in_executor(None, lambda: "\n".join([f"- {r.get('title')}: {r.get('body')}" for r in DDGS().text(q, max_results=3)])) if any(w in q.lower() for w in ["новини", "погода", "курс", "хто такий", "що таке", "знайди", "загугли", "коли вийде"]) else ""
+                        ans = await ask_ai(f"База:\n{await get_band()}\nДайджест:\n{get_mem(target_cid)}\nЧат:\n{get_chat(target_cid, 30)}\nІнтернет:\n{web_d}\nПитання від {m.from_user.first_name}: \"{q}\"\nВідповідай ВИКЛЮЧНО українською мовою, лаконічно і по суті, як учасник гурту.", 800)
+                        await m.reply(ans or "Сервіс перевантажений, спробуй за хвилинку 🙏")
+
     elif any(w in tl for w in TRIGGERS):
         await analyze_chat(m, m.chat.id, m.message_id)
 

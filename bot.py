@@ -266,7 +266,7 @@ async def on_msg(m: types.Message):
             cursor.execute("DELETE FROM chat_memory WHERE chat_id = ?", (m.chat.id,))
             conn.commit()
             await m.reply("Готово! Видалив усі події, таймери та очистив історію ✅")
-        elif "дайджест" in tl or "запам'ятай" in tl:
+    elif "дайджест" in tl or "запам'ятай" in tl:
                         target_cid = MAIN_CHAT_ID or m.chat.id
                         await daily_digest()
                         await m.reply(f"Оновив пам'ять:\n\n{get_mem(target_cid)}")
